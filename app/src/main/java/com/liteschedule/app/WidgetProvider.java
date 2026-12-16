@@ -43,14 +43,12 @@ public class WidgetProvider extends AppWidgetProvider {
     }
 
     /**
-     * 一次广播里只解析一遍课表。
-     *
-     * Store 的构造要读整段 JSON 再解密三个 Keystore 字段，桌面上放三张卡片时
-     * 原来会连做三遍——这正是「卡片多耗电也多」的来源，现在一份缓存传下去。
+     * 一次广播里只解析一遍课表，且使用轻量只读模式跳过 Keystore 解密。
+     * 桌面卡片不联网、不需要凭据，这样既降低唤醒耗电，也能避免锁屏未解锁阶段访问 Keystore 异常。
      */
     private static Store store(Context c) {
         try {
-            return new Store(c);
+            return Store.forWidget(c);
         } catch (Throwable t) {
             return null;
         }
@@ -63,6 +61,10 @@ public class WidgetProvider extends AppWidgetProvider {
         String a = i.getAction();
         if (a == null) return;
         if (ACTION_TICK.equals(a) || wakesUs(a)) {
+            if (wakesUs(a)) {
+                // 重启/升级/改时间后同步重建课前提醒闹钟（即使没放桌面卡片也能正常提醒）
+                try { ReminderReceiver.schedule(c, null); } catch (Throwable ignored) { }
+            }
             // 打铃/校准点，或者「闹钟一定丢了」的场合（重启、覆盖安装、改时间）：
             // 先按当前时间重画，再把下一次闹钟排上
             if (hasWidgets(c)) {
@@ -128,7 +130,7 @@ public class WidgetProvider extends AppWidgetProvider {
 
     private static void updateOne(Context c, AppWidgetManager m, int id, Store passed) {
         try {
-            Store s = passed != null ? passed : new Store(c);
+            Store s = passed != null ? passed : Store.forWidget(c);
             // 桌面卡片是另一套 RemoteViews，用不了 values-night（App 内选「始终深色」时
             // 系统可能还是浅色），所以这里直接读主题档位，按需换深色底图 + 文字色。
             Theme.init(c);
@@ -325,7 +327,7 @@ public class WidgetProvider extends AppWidgetProvider {
             long now = System.currentTimeMillis();
             long at;
             try {
-                Store s = passed != null ? passed : new Store(c);
+                Store s = passed != null ? passed : Store.forWidget(c);
                 at = Widget.alarmAt(s, now);
             } catch (Throwable t) {
                 at = now + 3600000L;

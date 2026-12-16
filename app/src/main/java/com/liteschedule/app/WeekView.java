@@ -7,6 +7,7 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewConfiguration;
 
@@ -23,10 +24,19 @@ public class WeekView extends View {
         void onClick(Store.Course c);
     }
 
+    public interface OnWeekSwipe {
+        /** delta: -1 上一周，+1 下一周 */
+        void onSwipe(int delta);
+    }
+
     private Store S;
     private int week = 1;
     private int todayDow = 0;
     private OnCourseClick listener;
+    private OnWeekSwipe swipeListener;
+    private final ScaleGestureDetector scaleDetector;
+    private boolean didScale = false;
+    private float scaleRowAcc = 100f, scaleColAcc = 100f;
 
     private final Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
@@ -57,6 +67,43 @@ public class WeekView extends View {
         cAccent = Theme.accent();
         cBg = Theme.bg();   // 与窗口背景同色：拖动时盖住漏过来的内容
         slop = ViewConfiguration.get(c).getScaledTouchSlop();
+        scaleDetector = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override
+            public boolean onScaleBegin(ScaleGestureDetector d) {
+                if (S == null) return false;
+                didScale = true;
+                dragging = false;
+                scaleRowAcc = S.weekRowScale;
+                scaleColAcc = S.weekColScale;
+                return true;
+            }
+
+            @Override
+            public boolean onScale(ScaleGestureDetector d) {
+                if (S == null) return false;
+                float f = d.getScaleFactor();
+                scaleRowAcc = Math.max(100f, Math.min(250f, scaleRowAcc * f));
+                scaleColAcc = Math.max(100f, Math.min(250f, scaleColAcc * f));
+                int nr = Math.round(scaleRowAcc);
+                int nc = Math.round(scaleColAcc);
+                if (nr != S.weekRowScale || nc != S.weekColScale) {
+                    S.weekRowScale = nr;
+                    S.weekColScale = nc;
+                    clampOffsets();
+                    invalidate();
+                }
+                return true;
+            }
+
+            @Override
+            public void onScaleEnd(ScaleGestureDetector d) {
+                if (S != null) S.save();
+            }
+        });
+    }
+
+    public void setOnWeekSwipe(OnWeekSwipe l) {
+        this.swipeListener = l;
     }
 
     public void bind(Store s, int week, OnCourseClick l) {
@@ -433,13 +480,20 @@ public class WeekView extends View {
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         if (S == null) return false;
+        scaleDetector.onTouchEvent(e);
+        if (scaleDetector.isInProgress() || e.getPointerCount() > 1) {
+            dragging = false;
+            return true;
+        }
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 downX = lastX = e.getX();
                 downY = lastY = e.getY();
                 dragging = false;
+                didScale = false;
                 return true;
             case MotionEvent.ACTION_MOVE:
+                if (didScale) return true;
                 if (!dragging
                         && (Math.abs(e.getX() - downX) > slop || Math.abs(e.getY() - downY) > slop)) {
                     dragging = true;
@@ -447,7 +501,7 @@ public class WeekView extends View {
                     lastY = e.getY();
                     return true;
                 }
-                if (dragging) {
+                if (dragging && (maxOffX > 1f || maxOffY > 1f)) {
                     offX -= (e.getX() - lastX);
                     offY -= (e.getY() - lastY);
                     clampOffsets();
@@ -457,10 +511,27 @@ public class WeekView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_UP:
-                if (!dragging) onTap(e.getX(), e.getY());
+                if (didScale) {
+                    didScale = false;
+                    return true;
+                }
+                if (dragging) {
+                    float dx = e.getX() - downX;
+                    float dy = e.getY() - downY;
+                    float minSwipe = Ui.dp(52);
+                    if (swipeListener != null && maxOffX <= 2f
+                            && Math.abs(dx) >= minSwipe
+                            && Math.abs(dx) > Math.abs(dy) * 1.35f) {
+                        swipeListener.onSwipe(dx < 0 ? 1 : -1);
+                    }
+                    dragging = false;
+                } else {
+                    onTap(e.getX(), e.getY());
+                }
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 dragging = false;
+                didScale = false;
                 return true;
         }
         return true;

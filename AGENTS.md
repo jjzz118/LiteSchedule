@@ -4,7 +4,7 @@ Engineering guidelines and repository conventions for **LiteSchedule** (轻课�
 
 ## Build & Tech Stack
 
-- **Language & UI**: Pure Java 11 on Android Framework Views and `Canvas` (zero third-party runtime dependencies; keep APK lightweight).
+- **Language & UI**: Pure Java 11 on Android Framework Views and `Canvas` (zero third-party runtime dependencies; `android.builtInKotlin=false` + R8 shrinking keeps Release APK ~150 KB).
 - **Build System**: Gradle `9.9.1`, AGP `9.5.1` (`compileSdk 37`, `minSdk 23`, `targetSdk 34`).
 - **Path & CI Settings**:
   - `android.overridePathCheck=true` in `gradle.properties` supports non-ASCII paths on Windows.
@@ -14,8 +14,9 @@ Engineering guidelines and repository conventions for **LiteSchedule** (轻课�
 ## Key Modules
 
 - `com.liteschedule.app.MainActivity`: Today view, Week grid, 5-page Settings architecture, and update dialogs. Keep setting sub-page structure consistent with `SettingsStructureTest`.
-- `Store`, `SecureStore`, `Privacy`: Local JSON schedule storage (`SharedPreferences "kcb"`), Keystore AES-256/GCM credential storage (`"kcb_secure"`), sensitive field redaction, and WebView trace cleanup.
-- `WeekView`, `Widget`, `WidgetProvider`: Canvas week schedule and AppWidget rendering. Do not use `RemoteViews.setInt(id, "setGravity", ...)` on `TextView` (breaks widget loading on certain ROMs).
+- `Store`, `SecureStore`, `Privacy`: Local JSON schedule storage (`SharedPreferences "kcb"`), multi-schedule profiles, holiday/day-swap overrides (`dayOverrides`), `Store.forWidget(ctx)` fast read-only mode (skips Keystore decryption for widgets/reminders), Keystore AES-256/GCM credential storage (`"kcb_secure"`), sensitive field redaction, and WebView trace cleanup.
+- `WeekView`, `Widget`, `WidgetProvider`: Canvas week schedule (with swipe-to-change-week and pinch-to-zoom) and AppWidget rendering. Do not use `RemoteViews.setInt(id, "setGravity", ...)` on `TextView` (breaks widget loading on certain ROMs).
+- `ScheduleDialogs`, `IcsExporter`, `ReminderReceiver`, `NetDiagnostics`, `PrivacyDialogs`: Modular dialogs (themed download progress, multi-schedule manager, holiday swaps, pre-class reminder picker), RFC 5545 `.ics` export, and zero-background AlarmManager pre-class notifications.
 - `WebImport`, `AutoLogin`, `KcbJson`, `Net`, `Http`, `Dns`: Edu-system WebView import, background re-login, tolerant JSON parser, and DoH-backed fallback HTTP client.
 - `Updater` & `ApkProvider`: Default source `jjzz118/LiteSchedule`. Reads `releases/latest/download/version.json` across built-in China-accessible proxies (`gh-proxy.com`, `hk.gh-proxy.com`, `ghfast.top`) before falling back to direct GitHub and Releases API; validates ZIP header, SHA-256, package name, and signing certificate prior to `content://` install.
 

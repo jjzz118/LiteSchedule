@@ -5,14 +5,16 @@
 [![Android](https://img.shields.io/badge/Android-6.0%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
 [![License](https://img.shields.io/github/license/jjzz118/LiteSchedule?color=00AEEC)](LICENSE)
 
-极简、无广告的纯原生 Android 课表应用。基于 Android Framework + Canvas 直接绘制，**零第三方运行时依赖**，安装包体积不到 1 MB，冷启动直达今日课表。
+极简、无广告的纯原生 Android 课表应用。基于 Android Framework + Canvas 直接绘制，**零第三方运行时依赖**，正式安装包仅约 **150 KB**，冷启动直达今日课表。
 
 ## 为什么做这个项目
 
 日常查课表通常要层层点开校园 App、小程序或教务网页，加载慢、推送多、桌面小组件常常卡在旧时间不刷新。轻课表只保留看课表真正需要的能力：
 
 - **今日视图与实时进度**：高亮当前课程进度与剩余时间，下课或当日无课时直接提示下一节课程与倒计时。
-- **Canvas 自绘周课表**：一屏展示完整周课表，支持今日列高亮、单双周 / 起止周排课、拼音首字母检索，以及字号与格子宽高独立微调。
+- **Canvas 自绘周课表**：一屏展示完整周课表，支持左右滑动翻周、双指捏合缩放与双击复原、今日列高亮、单双周 / 起止周排课、拼音首字母检索，以及字号与格子宽高独立微调。
+- **多课表、调休与日历导出**：支持多套课表档案一键切换、节假日停课或按指定星期调休补课，以及导出标准 `.ics` 日历文件联动系统日历与手表。
+- **轻量课前通知提醒**：零后台常驻，按需通过系统闹钟在课前 10 / 15 / 30 分钟推送课程名称、节次与教室。
 - **多方式课表导入与同步**：
   - 内置 WebView 登录常见教务系统（优先适配正方 `jwglxt` 接口，其他系统自动回退 XHR/Fetch 钩子抓取）。
   - 支持直接粘贴浏览器 `Copy as cURL` 或自定义静态 JSON 接口，并内置常见字段别名映射。
@@ -37,9 +39,14 @@ app/src/main/java/com/liteschedule/app/
 ├── WeekView.java           # Canvas 自绘周课表网格
 ├── Widget.java             # 小组件状态计算与排版参数（纯逻辑）
 ├── WidgetProvider.java     # RemoteViews 渲染与闹钟调度
-├── Store.java              # 本地课表数据模型与持久化
+├── Store.java              # 本地课表数据模型、多课表与调休覆写
 ├── SecureStore.java        # Android Keystore AES-256/GCM 加密存储
 ├── Privacy.java            # 日志/诊断脱敏、WebView 痕迹清理与域名校验
+├── PrivacyDialogs.java     # 隐私与无障碍说明弹窗
+├── ScheduleDialogs.java    # 多课表 / 调休 / 提醒 / 主题化更新进度弹窗
+├── IcsExporter.java        # RFC 5545 (.ics) 系统日历导出
+├── ReminderReceiver.java   # 零常驻后台课前通知提醒
+├── NetDiagnostics.java     # 系统 DNS / DoH 诊断报告
 ├── WebImport.java          # 应用内教务登录与接口抓取
 ├── AutoLogin.java          # 教务会话过期后的隐藏 WebView 自动重登
 ├── KcbJson.java            # 多教务系统 JSON 容错解析与周次合并

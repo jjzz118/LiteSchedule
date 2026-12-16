@@ -47,7 +47,11 @@ public class ApkProvider extends ContentProvider {
     public String getType(Uri uri) {
         // 分享课表图时接收方会看这个值，别一律报成 apk
         String name = uri.getLastPathSegment();
-        if (name != null && name.toLowerCase().endsWith(".png")) return "image/png";
+        if (name != null) {
+            String lower = name.toLowerCase();
+            if (lower.endsWith(".png")) return "image/png";
+            if (lower.endsWith(".ics")) return "text/calendar";
+        }
         return "application/vnd.android.package-archive";
     }
 

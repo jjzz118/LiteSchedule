@@ -10,7 +10,10 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 课表数据层：本地存储 + 周次计算。
@@ -258,7 +261,32 @@ public class Store {
     public int eduXnm = 0;             // 学年起始年，如 2026
     public int eduXqm = 3;             // 正方学期码：3 第一学期 / 12 第二学期 / 16 第三学期
 
+    /** 课前提醒提前分钟数（0 = 关闭；常用 10 / 15 / 30） */
+    public int reminderMinutes = 0;
+    /** 当前激活的课表档案信息（支持多课表切换） */
+    public String activeProfileId = "default";
+    public String activeProfileName = "我的课表";
+    /**
+     * 临时调休/停课覆写：key = "yyyy-MM-dd"，value =
+     * - "OFF"：当天放假停课
+     * - "DAY:1".."DAY:7"：当天按本周星期 X 的课表上课
+     * - "yyyy-MM-dd"：当天按指定源日期的课表上课
+     */
+    public LinkedHashMap<String, String> dayOverrides = new LinkedHashMap<String, String>();
+    /** 其他未激活的课表档案（当前激活课表直接保存在主字段中以保持完全向后兼容） */
+    public ArrayList<ScheduleProfile> profiles = new ArrayList<ScheduleProfile>();
+
+    public static class ScheduleProfile {
+        public String id = "";
+        public String name = "课表";
+        public String termStart = "";
+        public int totalWeeks = 18;
+        public ArrayList<Course> courses = new ArrayList<Course>();
+        public LinkedHashMap<String, String> dayOverrides = new LinkedHashMap<String, String>();
+    }
+
     private final Context ctx;
+    private final boolean skipSecrets;
     /** 敏感字段的加密存储键（会话 Cookie / 学号，都不进明文 JSON） */
     public static final String SK_HEADER = "sync_header";
     public static final String SK_ACCOUNT = "edu_account";
@@ -373,7 +401,17 @@ public class Store {
     private boolean privacyClean = false;
 
     public Store(Context c) {
+        this(c, false);
+    }
+
+    /** 供桌面小组件与提醒广播使用的轻量只读加载：跳过 Keystore 凭据解密，降低唤醒耗时与耗电 */
+    public static Store forWidget(Context c) {
+        return new Store(c, true);
+    }
+
+    private Store(Context c, boolean skipSecrets) {
         ctx = c == null ? null : c.getApplicationContext();
+        this.skipSecrets = skipSecrets;
         ps = defPs();
         pe = defPe();
         termStart = fmt(monOf(new Date()).getTime());
@@ -734,6 +772,36 @@ public class Store {
     }
 
     public ArrayList<Course> coursesOn(int day, int week) {
+        String dateKey = fmt(dateOf(week, day));
+        String rule = dayOverrides.get(dateKey);
+        if (rule != null) {
+            String trimmed = rule.trim();
+            if ("OFF".equalsIgnoreCase(trimmed) || trimmed.length() == 0) {
+                return new ArrayList<Course>();
+            }
+            if (trimmed.startsWith("DAY:")) {
+                try {
+                    int targetDay = Integer.parseInt(trimmed.substring(4).trim());
+                    if (targetDay >= 1 && targetDay <= 7) {
+                        return rawCoursesOn(targetDay, week);
+                    }
+                } catch (Exception ignored) {
+                }
+            } else if (trimmed.length() >= 8) {
+                Date srcDate = parseDate(trimmed);
+                int srcWeek = weekOf(srcDate);
+                int srcDay = dayIndex(srcDate);
+                if (inTerm(srcWeek)) {
+                    return rawCoursesOn(srcDay, srcWeek);
+                }
+                return new ArrayList<Course>();
+            }
+        }
+        return rawCoursesOn(day, week);
+    }
+
+    /** 不经调休覆写的原始周课表查询 */
+    public ArrayList<Course> rawCoursesOn(int day, int week) {
         ArrayList<Course> out = new ArrayList<Course>();
         for (int i = 0; i < courses.size(); i++) {
             Course c = courses.get(i);
@@ -749,6 +817,125 @@ public class Store {
             }
         }
         return out;
+    }
+
+    public String overrideOn(int day, int week) {
+        return dayOverrides.get(fmt(dateOf(week, day)));
+    }
+
+    public void setDayOverride(String dateStr, String rule) {
+        if (dateStr == null || dateStr.trim().length() < 8) return;
+        dayOverrides.put(dateStr.trim(), rule == null ? "OFF" : rule.trim());
+    }
+
+    public void removeDayOverride(String dateStr) {
+        if (dateStr == null) return;
+        dayOverrides.remove(dateStr.trim());
+    }
+
+    public static String overrideLabel(String rule) {
+        if (rule == null || rule.trim().length() == 0 || "OFF".equalsIgnoreCase(rule.trim())) {
+            return "放假停课";
+        }
+        String t = rule.trim();
+        if (t.startsWith("DAY:")) {
+            try {
+                int d = Integer.parseInt(t.substring(4).trim());
+                if (d >= 1 && d <= 7) return "按" + DAY_NAME[d - 1] + "课表上课";
+            } catch (Exception ignored) {
+            }
+        }
+        return "按 " + t + " 课表上课";
+    }
+
+    /* ---------------- 多课表档案 ---------------- */
+
+    public int profileCount() {
+        return 1 + profiles.size();
+    }
+
+    private ScheduleProfile snapshotCurrent() {
+        ScheduleProfile p = new ScheduleProfile();
+        p.id = activeProfileId != null && activeProfileId.length() > 0 ? activeProfileId : "default";
+        p.name = activeProfileName != null && activeProfileName.length() > 0 ? activeProfileName : "我的课表";
+        p.termStart = termStart;
+        p.totalWeeks = totalWeeks;
+        for (int i = 0; i < courses.size(); i++) p.courses.add(courses.get(i).copy());
+        p.dayOverrides.putAll(dayOverrides);
+        return p;
+    }
+
+    private void applyProfile(ScheduleProfile p) {
+        activeProfileId = p.id;
+        activeProfileName = p.name;
+        if (p.termStart != null && p.termStart.length() >= 8) termStart = p.termStart;
+        totalWeeks = Math.max(1, Math.min(30, p.totalWeeks));
+        courses.clear();
+        for (int i = 0; i < p.courses.size(); i++) courses.add(p.courses.get(i).copy());
+        dayOverrides.clear();
+        dayOverrides.putAll(p.dayOverrides);
+        demo = false;
+        fitSections();
+    }
+
+    public ScheduleProfile createProfile(String name, boolean copyCurrent) {
+        String cleanName = (name == null || name.trim().length() == 0)
+                ? ("课表 " + (profileCount() + 1)) : name.trim();
+        profiles.add(snapshotCurrent());
+        ScheduleProfile created = new ScheduleProfile();
+        created.id = "p" + System.currentTimeMillis();
+        created.name = cleanName;
+        created.termStart = termStart;
+        created.totalWeeks = totalWeeks;
+        if (copyCurrent) {
+            for (int i = 0; i < courses.size(); i++) created.courses.add(courses.get(i).copy());
+            created.dayOverrides.putAll(dayOverrides);
+        }
+        applyProfile(created);
+        save();
+        return created;
+    }
+
+    public boolean switchProfile(String targetId) {
+        if (targetId == null || targetId.equals(activeProfileId)) return false;
+        int idx = -1;
+        for (int i = 0; i < profiles.size(); i++) {
+            if (targetId.equals(profiles.get(i).id)) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0) return false;
+        ScheduleProfile target = profiles.remove(idx);
+        profiles.add(snapshotCurrent());
+        applyProfile(target);
+        save();
+        return true;
+    }
+
+    public void renameActiveProfile(String name) {
+        if (name == null || name.trim().length() == 0) return;
+        activeProfileName = name.trim();
+        save();
+    }
+
+    public boolean deleteProfile(String targetId) {
+        if (targetId == null) return false;
+        if (targetId.equals(activeProfileId)) {
+            if (profiles.isEmpty()) return false;
+            ScheduleProfile next = profiles.remove(0);
+            applyProfile(next);
+            save();
+            return true;
+        }
+        for (int i = 0; i < profiles.size(); i++) {
+            if (targetId.equals(profiles.get(i).id)) {
+                profiles.remove(i);
+                save();
+                return true;
+            }
+        }
+        return false;
     }
 
     public Course byId(String id) {
@@ -886,9 +1073,11 @@ public class Store {
             o.put("demo", demo);
             o.put("syncUrl", syncUrl);
             // 会话 Cookie / 学号不写进明文 JSON，改成 Keystore 加密后单独存
-            saveSecret(SK_HEADER, syncHeader);
-            saveSecret(SK_ACCOUNT, account);
-            saveSecret(SK_BODY, syncBody);
+            if (!skipSecrets) {
+                saveSecret(SK_HEADER, syncHeader);
+                saveSecret(SK_ACCOUNT, account);
+                saveSecret(SK_BODY, syncBody);
+            }
             o.put("syncHeader", "");
             o.put("syncBody", "");
             o.put("autoSync", autoSync);
@@ -906,36 +1095,128 @@ public class Store {
             o.put("eduBase", eduBase);
             o.put("eduXnm", eduXnm);
             o.put("eduXqm", eduXqm);
-            JSONArray cs = new JSONArray();
-            for (int i = 0; i < courses.size(); i++) {
-                Course c = courses.get(i);
-                JSONObject j = new JSONObject();
-                j.put("id", c.id);
-                j.put("name", c.name);
-                j.put("teacher", c.teacher);
-                j.put("room", c.room);
-                j.put("color", c.color);
-                j.put("day", c.day);
-                j.put("from", c.from);
-                j.put("to", c.to);
-                JSONArray w = new JSONArray();
-                for (int k = 0; k < c.weeks.length; k++) w.put(c.weeks[k]);
-                j.put("weeks", w);
-                cs.put(j);
-            }
-            o.put("courses", cs);
+            o.put("reminderMinutes", reminderMinutes);
+            o.put("activeProfileId", activeProfileId);
+            o.put("activeProfileName", activeProfileName);
+            o.put("dayOverrides", overridesToJson(dayOverrides));
+            o.put("profiles", profilesToJson(profiles));
+            o.put("courses", coursesToJson(courses));
             sp().edit().putString("data", o.toString()).apply();
         } catch (Exception e) {
             /* ignore */
         }
-        // 数据一变，桌面上那张「今日」卡片跟着变（没放过卡片时这里立刻返回）
-        if (ctx != null) {
+        // 数据一变，桌面上那张「今日」卡片与课前提醒跟着更新
+        if (ctx != null && !skipSecrets) {
             try {
                 WidgetProvider.refresh(ctx);
             } catch (Throwable t) {
                 /* 卡片刷新失败不能影响存盘 */
             }
+            try {
+                ReminderReceiver.schedule(ctx, this);
+            } catch (Throwable t) {
+                /* 提醒调度失败不能影响存盘 */
+            }
         }
+    }
+
+    private static JSONArray coursesToJson(ArrayList<Course> list) throws Exception {
+        JSONArray cs = new JSONArray();
+        for (int i = 0; i < list.size(); i++) {
+            Course c = list.get(i);
+            JSONObject j = new JSONObject();
+            j.put("id", c.id);
+            j.put("name", c.name);
+            j.put("teacher", c.teacher);
+            j.put("room", c.room);
+            j.put("color", c.color);
+            j.put("day", c.day);
+            j.put("from", c.from);
+            j.put("to", c.to);
+            JSONArray w = new JSONArray();
+            for (int k = 0; k < c.weeks.length; k++) w.put(c.weeks[k]);
+            j.put("weeks", w);
+            cs.put(j);
+        }
+        return cs;
+    }
+
+    private static ArrayList<Course> coursesFromJson(JSONArray cs) throws Exception {
+        ArrayList<Course> out = new ArrayList<Course>();
+        if (cs == null) return out;
+        for (int i = 0; i < cs.length(); i++) {
+            JSONObject j = cs.getJSONObject(i);
+            Course c = new Course();
+            c.id = j.optString("id", "c" + i);
+            c.name = j.optString("name", "");
+            c.teacher = j.optString("teacher", "");
+            c.room = j.optString("room", "");
+            c.color = j.optString("color", COLORS[i % COLORS.length]);
+            c.day = j.optInt("day", 1);
+            c.from = j.optInt("from", 1);
+            c.to = j.optInt("to", c.from);
+            JSONArray w = j.optJSONArray("weeks");
+            if (w != null) {
+                c.weeks = new int[w.length()];
+                for (int k = 0; k < w.length(); k++) c.weeks[k] = w.getInt(k);
+            }
+            out.add(c);
+        }
+        return out;
+    }
+
+    private static JSONObject overridesToJson(LinkedHashMap<String, String> map) throws Exception {
+        JSONObject jo = new JSONObject();
+        for (Map.Entry<String, String> entry : map.entrySet()) {
+            jo.put(entry.getKey(), entry.getValue());
+        }
+        return jo;
+    }
+
+    private static LinkedHashMap<String, String> overridesFromJson(JSONObject jo) {
+        LinkedHashMap<String, String> out = new LinkedHashMap<String, String>();
+        if (jo == null) return out;
+        Iterator<String> it = jo.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            String v = jo.optString(k, "OFF");
+            if (k != null && k.trim().length() >= 8) out.put(k.trim(), v);
+        }
+        return out;
+    }
+
+    private static JSONArray profilesToJson(ArrayList<ScheduleProfile> list) throws Exception {
+        JSONArray arr = new JSONArray();
+        for (int i = 0; i < list.size(); i++) {
+            ScheduleProfile p = list.get(i);
+            JSONObject j = new JSONObject();
+            j.put("id", p.id);
+            j.put("name", p.name);
+            j.put("termStart", p.termStart);
+            j.put("totalWeeks", p.totalWeeks);
+            j.put("courses", coursesToJson(p.courses));
+            j.put("dayOverrides", overridesToJson(p.dayOverrides));
+            arr.put(j);
+        }
+        return arr;
+    }
+
+    private static ArrayList<ScheduleProfile> profilesFromJson(JSONArray arr) throws Exception {
+        ArrayList<ScheduleProfile> out = new ArrayList<ScheduleProfile>();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject j = arr.optJSONObject(i);
+            if (j == null) continue;
+            ScheduleProfile p = new ScheduleProfile();
+            p.id = j.optString("id", "p" + i);
+            p.name = j.optString("name", "课表 " + (i + 2));
+            p.termStart = j.optString("termStart", "");
+            p.totalWeeks = j.optInt("totalWeeks", 18);
+            p.courses = coursesFromJson(j.optJSONArray("courses"));
+            p.dayOverrides = overridesFromJson(j.optJSONObject("dayOverrides"));
+            out.add(p);
+        }
+        return out;
     }
 
     public void load() {
@@ -972,35 +1253,36 @@ public class Store {
             scheduleVer = o.optInt("scheduleVer", 0);
             demo = o.optBoolean("demo", false);
             syncUrl = o.optString("syncUrl", o.optString("apiUrl", ""));
-            // 凭据优先取加密存储；早期版本把 Cookie / 学号明文写在 JSON 里，
-            // 读到这种老数据就当场加密转存，并标记重存一次把明文抹掉。
-            String plainHeader = o.optString("syncHeader", o.optString("apiHeader", ""));
-            String plainAccount = o.optString("account", "");
-            if (plainHeader.length() > 0) {
-                SecureStore.put(ctx, SK_HEADER, plainHeader);
-                syncHeader = plainHeader;
-                privacyClean = true;
-            } else {
-                syncHeader = SecureStore.get(ctx, SK_HEADER);
+            // 凭据优先取加密存储；桌面小组件轻量加载模式跳过 Keystore 解密以降低唤醒耗电
+            if (!skipSecrets) {
+                String plainHeader = o.optString("syncHeader", o.optString("apiHeader", ""));
+                String plainAccount = o.optString("account", "");
+                if (plainHeader.length() > 0) {
+                    SecureStore.put(ctx, SK_HEADER, plainHeader);
+                    syncHeader = plainHeader;
+                    privacyClean = true;
+                } else {
+                    syncHeader = SecureStore.get(ctx, SK_HEADER);
+                }
+                if (plainAccount.length() > 0) {
+                    SecureStore.put(ctx, SK_ACCOUNT, plainAccount);
+                    account = plainAccount;
+                    privacyClean = true;
+                } else {
+                    account = SecureStore.get(ctx, SK_ACCOUNT);
+                }
+                String plainBody = o.optString("syncBody", "");
+                if (plainBody.length() > 0) {
+                    SecureStore.put(ctx, SK_BODY, plainBody);
+                    syncBody = plainBody;
+                    privacyClean = true;
+                } else {
+                    syncBody = SecureStore.get(ctx, SK_BODY);
+                }
+                secHeaderCached = syncHeader;
+                secAccountCached = account;
+                secBodyCached = syncBody;
             }
-            if (plainAccount.length() > 0) {
-                SecureStore.put(ctx, SK_ACCOUNT, plainAccount);
-                account = plainAccount;
-                privacyClean = true;
-            } else {
-                account = SecureStore.get(ctx, SK_ACCOUNT);
-            }
-            String plainBody = o.optString("syncBody", "");
-            if (plainBody.length() > 0) {
-                SecureStore.put(ctx, SK_BODY, plainBody);
-                syncBody = plainBody;
-                privacyClean = true;
-            } else {
-                syncBody = SecureStore.get(ctx, SK_BODY);
-            }
-            secHeaderCached = syncHeader;
-            secAccountCached = account;
-            secBodyCached = syncBody;
             autoSync = o.optBoolean("autoSync", true);
             autoLogin = o.optBoolean("autoLogin", false);
             lastAutoLogin = o.optLong("lastAutoLogin", 0L);
@@ -1016,6 +1298,13 @@ public class Store {
             eduBase = o.optString("eduBase", "");
             eduXnm = o.optInt("eduXnm", 0);
             eduXqm = o.optInt("eduXqm", 3);
+            reminderMinutes = Math.max(0, Math.min(60, o.optInt("reminderMinutes", 0)));
+            activeProfileId = o.optString("activeProfileId", "default");
+            if (activeProfileId.length() == 0) activeProfileId = "default";
+            activeProfileName = o.optString("activeProfileName", "我的课表");
+            if (activeProfileName.length() == 0) activeProfileName = "我的课表";
+            dayOverrides = overridesFromJson(o.optJSONObject("dayOverrides"));
+            profiles = profilesFromJson(o.optJSONArray("profiles"));
             JSONArray a1 = o.optJSONArray("ps");
             if (a1 != null && a1.length() == ps.length) {
                 for (int i = 0; i < a1.length(); i++) ps[i] = a1.getString(i);
@@ -1057,34 +1346,15 @@ public class Store {
             ensurePlans();
             boolean sc = migrateSchedule();
             syncPlan();
-            courses.clear();
-            JSONArray cs = o.optJSONArray("courses");
-            if (cs != null) {
-                for (int i = 0; i < cs.length(); i++) {
-                    JSONObject j = cs.getJSONObject(i);
-                    Course c = new Course();
-                    c.id = j.optString("id", "c" + i);
-                    c.name = j.optString("name", "");
-                    c.teacher = j.optString("teacher", "");
-                    c.room = j.optString("room", "");
-                    c.color = j.optString("color", COLORS[i % COLORS.length]);
-                    c.day = j.optInt("day", 1);
-                    c.from = j.optInt("from", 1);
-                    c.to = j.optInt("to", c.from);
-                    JSONArray w = j.optJSONArray("weeks");
-                    if (w != null) {
-                        c.weeks = new int[w.length()];
-                        for (int k = 0; k < w.length(); k++) c.weeks[k] = w.getInt(k);
-                    }
-                    courses.add(c);
-                }
-            }
+            courses = coursesFromJson(o.optJSONArray("courses"));
             fitSections();
-            if (privacyClean) {
-                privacyClean = false;
-                save();          // 把老版本残留的明文凭据覆盖掉
-            } else if (sc) {
-                save();
+            if (!skipSecrets) {
+                if (privacyClean) {
+                    privacyClean = false;
+                    save();          // 把老版本残留的明文凭据覆盖掉
+                } else if (sc) {
+                    save();
+                }
             }
         } catch (Exception e) {
             sample();
