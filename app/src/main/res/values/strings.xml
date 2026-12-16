@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">轻课表</string>
+    <string name="widget_name">轻课表 · 今日</string>
+    <string name="widget_desc">今天的课和下一节课，和 App 今日页顶部一致</string>
+</resources>

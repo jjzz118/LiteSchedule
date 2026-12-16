@@ -1,0 +1,509 @@
+package com.liteschedule.app;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+
+import java.util.ArrayList;
+
+/**
+ * 周课表网格：自绘。
+ * 100% 时一屏正好铺满全部节次；把格子放大（Store.weekRowScale / weekColScale）后
+ * 内容比屏幕大，可以直接按住拖动查看，表头和左侧时间列固定不动；双击回到 100%。
+ */
+public class WeekView extends View {
+
+    public interface OnCourseClick {
+        void onClick(Store.Course c);
+    }
+
+    private Store S;
+    private int week = 1;
+    private int todayDow = 0;
+    private OnCourseClick listener;
+
+    private final Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+    private final RectF rc = new RectF();
+
+    private float leftW, headH, rowH, cellW;
+    private float ts = 1f;   // 左侧时间轴字号比例
+    private float cs = 1f;   // 课程卡片字号比例
+    private float hs = 1f;   // 表头（星期 / 月日）字号比例
+
+    /** 拖动偏移：内容坐标相对视口左上角 */
+    private float offX = 0f, offY = 0f;
+    private float maxOffX = 0f, maxOffY = 0f;
+    private float downX, downY, lastX, lastY;
+    private boolean dragging = false;
+    private long lastTapAt = 0L;
+    private float lastTapX, lastTapY;
+    private final float slop;
+
+    private int cText, cText2, cText3, cLine, cAccent, cBg;
+
+    public WeekView(Context c) {
+        super(c);
+        cText = Theme.c("#2A2F36", "#E6E9EE");
+        cText2 = Theme.c("#9AA0A8", "#8A9099");
+        cText3 = Theme.c("#C2C7CE", "#6E747C");
+        cLine = Theme.c("#F2F4F7", "#262B33");
+        cAccent = Theme.accent();
+        cBg = Theme.bg();   // 与窗口背景同色：拖动时盖住漏过来的内容
+        slop = ViewConfiguration.get(c).getScaledTouchSlop();
+    }
+
+    public void bind(Store s, int week, OnCourseClick l) {
+        this.S = s;
+        this.week = week;
+        this.listener = l;
+        int today = S.weekOf(new java.util.Date());
+        this.todayDow = (today == week) ? Store.dayIndex(new java.util.Date()) : 0;
+        invalidate();
+    }
+
+    public void setWeek(int w) {
+        week = w;
+        int today = S.weekOf(new java.util.Date());
+        todayDow = (today == w) ? Store.dayIndex(new java.util.Date()) : 0;
+        invalidate();
+    }
+
+    /** 回到一屏铺满 */
+    public void resetZoom() {
+        offX = 0f;
+        offY = 0f;
+        invalidate();
+    }
+
+    @Override
+    protected void onDraw(Canvas c) {
+        if (S == null) return;
+        float w = getWidth(), h = getHeight();
+        ts = clampScale(S.weekTimeSize);
+        cs = clampScale(S.weekCourseSize);
+        hs = clampScale(S.weekHeadSize);
+
+        // 左列宽度随字号走，字号调大也不会把时间挤掉
+        tp.setTypeface(Typeface.DEFAULT);
+        tp.setTextSize(sp(7f * ts));
+        leftW = Math.max(Ui.dp(34), tp.measureText("00:00") + Ui.dp(9));
+
+        // 表头高度随表头字号走，两行文字始终放得下
+        float daySize = sp(10f * hs);
+        float mdSize = sp(7.5f * hs);
+        float gapH = Ui.dp(1);
+        tp.setTextSize(daySize);
+        Paint.FontMetrics fd = tp.getFontMetrics();
+        tp.setTextSize(mdSize);
+        Paint.FontMetrics fm = tp.getFontMetrics();
+        float dayH = fd.descent - fd.ascent;
+        float mdH = fm.descent - fm.ascent;
+        headH = Math.max(Ui.dp(34), dayH + gapH + mdH + Ui.dp(7));
+        float headTop = (headH - (dayH + gapH + mdH)) / 2f;
+        float dayBase = headTop - fd.ascent;
+        float mdBase = headTop + dayH + gapH - fm.ascent;
+
+        float rowPct = pct(S.weekRowScale);
+        float colPct = pct(S.weekColScale);
+
+        int rows = S.rows();
+        cellW = (w - leftW) / 7f * colPct;
+        float fitRow = (h - headH) / (float) Math.max(1, rows);
+        rowH = fitRow * rowPct;
+        if (rowH < Ui.dp(32)) rowH = Ui.dp(32);
+
+        // 内容比屏幕大多少 → 允许拖动的范围
+        float contentW = leftW + cellW * 7f;
+        float contentH = headH + rowH * rows;
+        maxOffX = Math.max(0f, contentW - w);
+        maxOffY = Math.max(0f, contentH - h);
+        clampOffsets();
+
+        tp.setTypeface(Typeface.DEFAULT);
+
+        /* ---------- 1. 表头：横向跟着列走，纵向固定 ---------- */
+        c.save();
+        c.clipRect(0f, 0f, w, headH);
+        c.translate(-offX, 0f);
+        if (todayDow >= 1) {
+            fp.setColor(Theme.c("#0B3B6FE0", "#1A6E9BFF"));
+            float x0 = leftW + (todayDow - 1) * cellW;
+            c.drawRect(x0, 0f, x0 + cellW, headH, fp);
+        }
+        tp.setTextAlign(Paint.Align.CENTER);
+        float headMaxW = cellW - Ui.dp(6);
+        for (int d = 1; d <= 7; d++) {
+            boolean isToday = d == todayDow;
+            float cx = leftW + (d - 1) * cellW + cellW / 2f;
+            drawFit(c, Store.DAY_NAME[d - 1], cx, dayBase, headMaxW, daySize,
+                    isToday ? cAccent : cText2, isToday);
+            drawFit(c, Store.mdText(S.dateOf(week, d)), cx, mdBase, headMaxW, mdSize,
+                    isToday ? cAccent : cText3, false);
+        }
+        tp.setTypeface(Typeface.DEFAULT);
+        c.restore();
+
+        // 左上角空格：盖掉横向滚动漏过来的表头字
+        fp.setColor(cBg);
+        c.drawRect(0f, 0f, leftW, headH, fp);
+
+        /* ---------- 2. 课程区（两轴都要能拖） ---------- */
+        c.save();
+        c.clipRect(leftW, headH, w, h);
+        c.translate(-offX, -offY);
+
+        if (todayDow >= 1) {
+            fp.setColor(Theme.c("#0B3B6FE0", "#1A6E9BFF"));
+            float x0 = leftW + (todayDow - 1) * cellW;
+            c.drawRect(x0, headH, x0 + cellW, headH + rowH * rows, fp);
+        }
+
+        fp.setColor(cLine);
+        fp.setStrokeWidth(Math.max(1f, Ui.density * 0.5f));
+        for (int i = 0; i <= rows; i++) {
+            float y = headH + i * rowH;
+            c.drawLine(0, y, leftW + cellW * 7f, y, fp);
+        }
+
+        for (int d = 1; d <= 7; d++) {
+            drawDay(c, S.coursesOn(d, week), d);
+        }
+        c.restore();
+
+        /* ---------- 3. 左侧时间列：纵向跟着走，横向固定 ---------- */
+        c.save();
+        c.clipRect(0f, headH, leftW, h);
+        c.translate(0f, -offY);
+
+        fp.setColor(cLine);
+        fp.setStrokeWidth(Math.max(1f, Ui.density * 0.5f));
+        for (int i = 0; i <= rows; i++) {
+            float y = headH + i * rowH;
+            c.drawLine(0f, y, leftW, y, fp);
+        }
+
+        float sNum = sp(8.5f * ts);
+        float sStart = sp(7f * ts);
+        float sEnd = sp(6.8f * ts);
+        float lineH = Math.max(sNum, Math.max(sStart, sEnd)) * 1.15f;
+        tp.setTextAlign(Paint.Align.CENTER);
+        for (int i = 0; i < rows; i++) {
+            float cy = headH + i * rowH + rowH / 2f;
+            tp.setColor(cText2);
+            tp.setTextSize(sNum);
+            tp.setTypeface(Typeface.DEFAULT_BOLD);
+            c.drawText(String.valueOf(i + 1), leftW / 2f, cy - lineH * 0.72f, tp);
+            tp.setTypeface(Typeface.DEFAULT);
+            if (i < S.ps.length) {
+                tp.setColor(cText3);
+                tp.setTextSize(sStart);
+                c.drawText(S.ps[i], leftW / 2f, cy + lineH * 0.42f, tp);
+                if (i < S.pe.length) {
+                    tp.setColor(Theme.c("#B4BAC2", "#5A6068"));
+                    tp.setTextSize(sEnd);
+                    c.drawText(S.pe[i], leftW / 2f, cy + lineH * 1.3f, tp);
+                }
+            }
+        }
+        c.restore();
+    }
+
+    private void clampOffsets() {
+        if (offX < 0f) offX = 0f;
+        if (offX > maxOffX) offX = maxOffX;
+        if (offY < 0f) offY = 0f;
+        if (offY > maxOffY) offY = maxOffY;
+    }
+
+    /** 居中画一行表头字；宽度不够就把这一行的字号等比缩小 */
+    private void drawFit(Canvas c, String s, float cx, float baseY, float maxW,
+                         float size, int color, boolean bold) {
+        if (s == null || s.length() == 0) return;
+        tp.setTypeface(bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        tp.setColor(color);
+        tp.setTextSize(size);
+        float tw = tp.measureText(s);
+        if (tw > maxW && tw > 0) {
+            float k = maxW / tw;
+            if (k < 0.55f) k = 0.55f;
+            tp.setTextSize(size * k);
+        }
+        c.drawText(s, cx, baseY, tp);
+    }
+
+    private static float clampScale(int pct) {
+        if (pct <= 0) return 1f;
+        float v = pct / 100f;
+        if (v < 0.6f) v = 0.6f;
+        if (v > 2f) v = 2f;
+        return v;
+    }
+
+    /** 格子长宽倍数：100% = 一屏铺满，只放大不缩小，封顶 250% */
+    private static float pct(int p) {
+        float v = (p <= 0 ? 100 : p) / 100f;
+        if (v < 1f) v = 1f;
+        if (v > 2.5f) v = 2.5f;
+        return v;
+    }
+
+    /**
+     * 一天里的课排成一列画会互相盖住（同一格有两门课时文字糊成一团）。
+     * 这里按「时间是否相交」把课分到并列的几栏里，相交的并排显示。
+     */
+    private void drawDay(Canvas c, ArrayList<Store.Course> list, int day) {
+        int n = list.size();
+        if (n == 0) return;
+
+        int[] col = new int[n];
+        ArrayList<Integer> colEnd = new ArrayList<Integer>();
+        for (int i = 0; i < n; i++) {
+            Store.Course co = list.get(i);
+            int k = 0;
+            while (k < colEnd.size() && colEnd.get(k) >= co.from) k++;
+            if (k == colEnd.size()) colEnd.add(Integer.valueOf(0));
+            colEnd.set(k, Integer.valueOf(co.to));
+            col[i] = k;
+        }
+
+        for (int i = 0; i < n; i++) {
+            Store.Course a = list.get(i);
+            int maxCol = col[i];
+            for (int j = 0; j < n; j++) {
+                Store.Course b = list.get(j);
+                if (b.from <= a.to && b.to >= a.from) maxCol = Math.max(maxCol, col[j]);
+            }
+            drawBlock(c, a, day, col[i], maxCol + 1);
+        }
+    }
+
+    private void drawBlock(Canvas c, Store.Course co, int day, int colIdx, int colCount) {
+        float cellL = leftW + (day - 1) * cellW + Ui.dp(1.5f);
+        float cellR = leftW + day * cellW - Ui.dp(1.5f);
+        float gap = Ui.dp(1.5f);
+        if (gap > cellW * 0.08f) gap = Math.max(1f, cellW * 0.08f);
+        float bw = (cellR - cellL - gap * (colCount - 1)) / colCount;
+        if (bw < Ui.dp(8)) bw = Ui.dp(8);
+        float x0 = cellL + colIdx * (bw + gap);
+        float x1 = Math.min(cellR, x0 + bw);
+        float y0 = headH + (co.from - 1) * rowH + Ui.dp(2);
+        float y1 = headH + co.to * rowH - Ui.dp(2);
+        if (y1 <= y0) return;
+
+        int col = Theme.course(Color.parseColor(co.color));
+        rc.set(x0, y0, x1, y1);
+        // 深色底上同样的透明度更看不清，块面稍微补一点
+        fp.setColor(Color.argb(Theme.dark() ? 42 : 28,
+                Color.red(col), Color.green(col), Color.blue(col)));
+        c.drawRoundRect(rc, Ui.dp(6), Ui.dp(6), fp);
+
+        // 左侧色条
+        rc.set(x0, y0, x0 + Ui.dp(2.5f), y1);
+        fp.setColor(col);
+        c.drawRoundRect(rc, Ui.dp(2), Ui.dp(2), fp);
+
+        // 课程名（行数按可用高度定，字号由用户设定）
+        tp.setColor(cText);
+        tp.setTextAlign(Paint.Align.LEFT);
+        tp.setTypeface(Typeface.DEFAULT_BOLD);
+        tp.setTextSize(sp(9.5f * cs));
+        float nameLine = tp.getTextSize() * 1.18f;
+
+        float padT = Ui.dp(2.5f);
+        float tx = x0 + Ui.dp(5);
+        float maxW = (x1 - x0) - Ui.dp(9);
+        if (maxW < Ui.dp(12)) maxW = Ui.dp(12);
+
+        tp.setTextSize(sp(8f * cs));
+        float roomSize = sp(8f * cs);
+        float roomLine = roomSize * 1.18f;
+        boolean hasRoom = co.room != null && co.room.length() > 0;
+
+        float avail = (y1 - y0) - padT * 2;
+        int maxName = (int) (avail / nameLine);
+        if (maxName < 1) maxName = 1;
+        if (hasRoom && maxName > 1) {
+            // 给教室留至少一行
+            while (maxName > 1 && avail - (maxName - 1) * nameLine < roomLine) maxName--;
+        }
+        if (maxName > 6) maxName = 6;
+
+        tp.setTypeface(Typeface.DEFAULT_BOLD);
+        tp.setTextSize(sp(9.5f * cs));
+        tp.setColor(cText);
+        float base = y0 + padT + tp.getTextSize() * 0.92f;
+        int lines = drawWrap(c, co.name, tx, base, maxW, nameLine, maxName, tp);
+        tp.setTypeface(Typeface.DEFAULT);
+
+        // 教室：换行显示，空间不够就逐步缩小字号，尽量把名字完整放出来
+        if (!hasRoom) return;
+        float used = lines * nameLine;
+        float remain = avail - used;
+        if (remain < sp(6f * cs)) return;
+
+        float rs = 8f * cs;
+        int canLines;
+        int needLines;
+        while (true) {
+            tp.setTextSize(sp(rs));
+            roomLine = tp.getTextSize() * 1.18f;
+            canLines = (int) (remain / roomLine);
+            needLines = wrapCount(co.room, maxW, tp);
+            if (canLines >= needLines || rs <= 6f * cs + 0.05f) break;
+            rs -= 0.4f;
+        }
+        if (canLines < 1) return;
+        tp.setColor(Theme.c("#7A818A", "#9AA0A8"));
+        drawWrap(c, co.room, tx, base + used + tp.getTextSize() * 0.9f,
+                maxW, roomLine, Math.min(canLines, 3), tp);
+    }
+
+    /** 需要几行才放得下 */
+    private int wrapCount(String s, float maxW, Paint p) {
+        if (s == null || s.length() == 0) return 0;
+        int n = 0, start = 0;
+        while (start < s.length()) {
+            start = breakAt(s, start, maxW, p);
+            n++;
+            if (n > 12) break;
+        }
+        return n;
+    }
+
+    /**
+     * 这一行最多能放到第几个字符。
+     * 教室名优先在「-」前面断（「外语楼-105」断成「外语楼」/「-105」），
+     * 否则窄格子会把楼号拆成「外语楼-10」+「5」，看着像丢了个字。
+     */
+    private int breakAt(String s, int start, float maxW, Paint p) {
+        int end = start + 1;
+        while (end < s.length() && p.measureText(s.substring(start, end + 1)) <= maxW) end++;
+        if (end >= s.length()) return s.length();
+        int hy = s.lastIndexOf('-', end - 1);
+        if (hy > start && onlyDigits(s.substring(hy + 1))) return hy;
+        return end;
+    }
+
+    /** 剩下的是不是纯数字（楼号 105 / 302 这种） */
+    private boolean onlyDigits(String s) {
+        if (s == null || s.length() == 0) return false;
+        for (int i = 0; i < s.length(); i++) {
+            if (!Character.isDigit(s.charAt(i))) return false;
+        }
+        return true;
+    }
+
+    private int drawWrap(Canvas c, String s, float x, float y, float maxW, float lineH, int maxLines, Paint p) {
+        if (s == null) s = "";
+        int n = 0;
+        int start = 0;
+        while (start < s.length() && n < maxLines) {
+            int end = breakAt(s, start, maxW, p);
+            String line = s.substring(start, end);
+            if (n == maxLines - 1 && end < s.length()) {
+                line = ellipsis(line + s.substring(end), maxW, p);
+            }
+            c.drawText(line, x, y + n * lineH, p);
+            n++;
+            start = end;
+        }
+        return Math.max(n, 1);
+    }
+
+    private String ellipsis(String s, float maxW, Paint p) {
+        if (p.measureText(s) <= maxW) return s;
+        String out = s;
+        while (out.length() > 1 && p.measureText(out + "…") > maxW) {
+            out = out.substring(0, out.length() - 1);
+        }
+        return out + "…";
+    }
+
+    private float sp(float v) {
+        return v * getResources().getDisplayMetrics().scaledDensity;
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        if (S == null) return false;
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downX = lastX = e.getX();
+                downY = lastY = e.getY();
+                dragging = false;
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (!dragging
+                        && (Math.abs(e.getX() - downX) > slop || Math.abs(e.getY() - downY) > slop)) {
+                    dragging = true;
+                    lastX = e.getX();
+                    lastY = e.getY();
+                    return true;
+                }
+                if (dragging) {
+                    offX -= (e.getX() - lastX);
+                    offY -= (e.getY() - lastY);
+                    clampOffsets();
+                    lastX = e.getX();
+                    lastY = e.getY();
+                    invalidate();
+                }
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (!dragging) onTap(e.getX(), e.getY());
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                dragging = false;
+                return true;
+        }
+        return true;
+    }
+
+    private void onTap(float x, float y) {
+        long now = System.currentTimeMillis();
+        boolean dbl = (now - lastTapAt < 320L)
+                && Math.abs(x - lastTapX) < slop * 2f
+                && Math.abs(y - lastTapY) < slop * 2f;
+        lastTapAt = now;
+        lastTapX = x;
+        lastTapY = y;
+        if (dbl) {
+            // 双击：放大过的格子回到一屏铺满
+            lastTapAt = 0L;
+            if (S.weekRowScale != 100 || S.weekColScale != 100) {
+                S.weekRowScale = 100;
+                S.weekColScale = 100;
+                offX = 0f;
+                offY = 0f;
+                S.save();
+                invalidate();
+            }
+            return;
+        }
+        clickAt(x + offX, y + offY);
+    }
+
+    /** 视口坐标 → 内容坐标，再判断点在哪节课上 */
+    private void clickAt(float cx, float cy) {
+        if (listener == null) return;
+        if (cx <= leftW || cy <= headH) return;     // 表头 / 时间列不响应
+        int day = (int) ((cx - leftW) / cellW) + 1;
+        int row = (int) ((cy - headH) / rowH) + 1;
+        if (day < 1 || day > 7) return;
+        ArrayList<Store.Course> list = S.coursesOn(day, week);
+        for (int i = 0; i < list.size(); i++) {
+            Store.Course co = list.get(i);
+            if (row >= co.from && row <= co.to) {
+                listener.onClick(co);
+                return;
+            }
+        }
+    }
+}

@@ -1,0 +1,70 @@
+# 轻课表（LiteSchedule）
+
+[![Release](https://img.shields.io/github/v/release/jjzz118/LiteSchedule?color=3B82F6&label=Release)](https://github.com/jjzz118/LiteSchedule/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/jjzz118/LiteSchedule/release.yml?label=CI)](https://github.com/jjzz118/LiteSchedule/actions)
+[![Android](https://img.shields.io/badge/Android-6.0%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
+[![License](https://img.shields.io/github/license/jjzz118/LiteSchedule?color=00AEEC)](LICENSE)
+
+极简、无广告的纯原生 Android 课表应用。基于 Android Framework + Canvas 直接绘制，**零第三方运行时依赖**，安装包体积不到 1 MB，冷启动直达今日课表。
+
+## 为什么做这个项目
+
+日常查课表通常要层层点开校园 App、小程序或教务网页，加载慢、推送多、桌面小组件常常卡在旧时间不刷新。轻课表只保留看课表真正需要的能力：
+
+- **今日视图与实时进度**：高亮当前课程进度与剩余时间，下课或当日无课时直接提示下一节课程与倒计时。
+- **Canvas 自绘周课表**：一屏展示完整周课表，支持今日列高亮、单双周 / 起止周排课、拼音首字母检索，以及字号与格子宽高独立微调。
+- **多方式课表导入与同步**：
+  - 内置 WebView 登录常见教务系统（优先适配正方 `jwglxt` 接口，其他系统自动回退 XHR/Fetch 钩子抓取）。
+  - 支持直接粘贴浏览器 `Copy as cURL` 或自定义静态 JSON 接口，并内置常见字段别名映射。
+  - 支持开启打开应用静默同步与会话过期后后台自动重登。
+- **自适应桌面小组件**：同时适配 `4×1` 矮卡与 `4×2+` 高卡，跟随系统深浅色切换；监听系统重启、覆盖升级、时间/时区变更，自动重建刷新闹钟。
+- **本地隐私保护**：无统计、无广告、无自建后端；学号、密码与会话 Cookie 全部通过 Android Keystore（AES-256/GCM）加密存放在应用私有目录，禁止系统云备份，支持防截屏与一键清库。
+- **应用内更新**：对接 GitHub Releases，优先拉取 `version.json` 并按内置国内加速节点自动故障转移；下载后校验 ZIP 头、SHA-256、包名与签名证书，通过后一键覆盖安装。
+
+## 下载安装
+
+前往 **[Releases](https://github.com/jjzz118/LiteSchedule/releases/latest)** 下载最新 `.apk` 安装包（支持 Android 6.0 / API 23 及以上）。
+
+> 首次在应用内更新时，按系统提示授予「安装未知来源应用」权限即可；后续版本更新保留全部本地课表与设置。
+
+## 技术设计与目录结构
+
+项目刻意不引入 AndroidX / Compose / 第三方网络库，保持代码直接、可读、无冗余依赖：
+
+```text
+app/src/main/java/com/liteschedule/app/
+├── MainActivity.java       # 今日 / 周课表 / 设置页主壳与交互
+├── WeekView.java           # Canvas 自绘周课表网格
+├── Widget.java             # 小组件状态计算与排版参数（纯逻辑）
+├── WidgetProvider.java     # RemoteViews 渲染与闹钟调度
+├── Store.java              # 本地课表数据模型与持久化
+├── SecureStore.java        # Android Keystore AES-256/GCM 加密存储
+├── Privacy.java            # 日志/诊断脱敏、WebView 痕迹清理与域名校验
+├── WebImport.java          # 应用内教务登录与接口抓取
+├── AutoLogin.java          # 教务会话过期后的隐藏 WebView 自动重登
+├── KcbJson.java            # 多教务系统 JSON 容错解析与周次合并
+├── Net.java / Http.java    # HTTP 客户端（系统连接器 + DoH 兜底）
+├── Dns.java                # 系统 DNS / DoH 解析封装
+├── Updater.java            # GitHub Releases 多线路更新检查、下载与验签
+├── ApkProvider.java        # 轻量 ContentProvider（APK 安装与课表图分享）
+└── Theme.java / Fx.java    # 深浅色主题系统与动效工具
+```
+
+## 从源码构建
+
+### 环境要求
+- JDK 17+（CI 使用 JDK 21）
+- Android SDK（`compileSdk 37`）
+- Gradle 9.9.1
+
+### 本地编译
+1. 如需构建正式签名包，参考 `keystore.properties.example` 在根目录创建 `keystore.properties`（已在 `.gitignore` 中忽略），或配置环境变量 `SIGNING_KEYSTORE_PATH` / `SIGNING_STORE_PASSWORD` / `SIGNING_KEY_ALIAS` / `SIGNING_KEY_PASSWORD`。
+2. 执行测试与正式包构建：
+   ```bash
+   gradle testDebugUnitTest assembleRelease
+   ```
+   Windows 下也可直接运行 `.\build-release.ps1`，产物及对应 `version.json` 会输出到 `releases/` 目录。
+
+## 开源协议
+
+基于 [MIT License](LICENSE) 开源。

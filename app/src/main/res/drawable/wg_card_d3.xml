@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  桌面卡片底图 · Store.COLORS[3]（深色）。
+  2.32.16 起把左侧 5dp 硬色条换成左上角一团课程色柔光（径向渐变，22% → 全透明），
+  外轮廓圆角 18dp → 22dp，和 App 内「今日」主卡片的 CardDrawable(glow) 保持一致。
+  颜色值和 Theme.course() 的深色映射严格对应。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#1A1D22" />
+            <corners android:radius="22dp" />
+            <stroke android:width="0.5dp" android:color="#14FFFFFF" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="radial"
+                android:centerX="0.18"
+                android:centerY="0.10"
+                android:gradientRadius="260dp"
+                android:startColor="#38BC8AE8"
+                android:endColor="#00BC8AE8" />
+            <corners android:radius="22dp" />
+        </shape>
+    </item>
+</layer-list>

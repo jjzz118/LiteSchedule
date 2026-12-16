@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  桌面卡片「上课进度条」的外观：细轨 + 强调蓝填充。
+  RemoteViews 里只能远程调 setProgressBar，改不了 progressDrawable，
+  所以颜色固定用 App 强调蓝（课程色已经体现在卡片左上角的柔光里）。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@android:id/background">
+        <shape android:shape="rectangle">
+            <solid android:color="#1F3B6FE0" />
+            <corners android:radius="2dp" />
+        </shape>
+    </item>
+    <item android:id="@android:id/progress">
+        <clip>
+            <shape android:shape="rectangle">
+                <solid android:color="#3B6FE0" />
+                <corners android:radius="2dp" />
+            </shape>
+        </clip>
+    </item>
+</layer-list>

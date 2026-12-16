@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 联网更新课表 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 在 App 内下载并安装新版本 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 重启手机后把卡片闹钟重新排上（普通权限，不涉及隐私） -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/AppTheme"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:usesCleartextTraffic="true"
+        android:hardwareAccelerated="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 在 App 内打开学校课表页，登录后抓取课表 -->
+        <activity
+            android:name=".WebImport"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 把下载好的 APK 交给系统安装器 -->
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="com.liteschedule.app.apk"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <!--
+          桌面卡片。这里必须 exported="true"：系统（桌面宿主）是靠显式广播把
+          APPWIDGET_UPDATE / DELETED / DISABLED 送到这个 receiver 的，
+          设成 false 在部分 ROM 上会出现「卡片能加、但再也不更新、删掉也不回收闹钟」。
+          对外暴露的代价极小：收到这些广播只会按本机课表重画一遍卡片，
+          不读外部数据、不写文件、不联网；私有动作 WIDGET_TICK 也只是触发一次刷新。
+
+          下面几个系统广播同样只是「重排闹钟 + 重画一下」：
+          - BOOT_COMPLETED        重启后闹钟本来就没了，这里补回来
+          - MY_PACKAGE_REPLACED   覆盖安装（应用内更新）后同样会丢闹钟
+          - TIME_SET / TIMEZONE   用户改了时间或时区，打铃时刻要重算
+          它们都是受保护广播，第三方应用发不出来。
+        -->
+        <receiver
+            android:name=".WidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info" />
+        </receiver>
+    </application>
+</manifest>

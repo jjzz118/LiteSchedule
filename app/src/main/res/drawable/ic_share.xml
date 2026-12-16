@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 空心「分享/转发」箭头：只描边不填充，箭头内部留白，
+         与底栏图标同一套线性风格。形状同 Material forward(shortcut)。
+         色值固定黑，运行时由 ImageView.setColorFilter(cText) 染成正文色。 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="1.7"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M14,9 L14,5 L21,12 L14,19 L14,14.9 C9,14.9 5.5,16.5 3,20 C4,15 7,10 14,9 Z" />
+</vector>

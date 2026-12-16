@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      两套自绘主题，由代码按用户选的档位（跟随系统 / 浅色 / 深色）挑一个 setTheme。
+      AppTheme 同时是清单里的启动主题，必须和系统深浅一致，否则启动瞬间会闪一下反色，
+      所以 values-night 里也有一份 AppTheme 覆盖。
+    -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">#3B6FE0</item>
+        <item name="android:colorPrimaryDark">#F5F6F8</item>
+        <item name="android:colorAccent">#3B6FE0</item>
+        <item name="android:statusBarColor">#F5F6F8</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:windowBackground">#F5F6F8</item>
+        <item name="android:textColorPrimary">#14161A</item>
+        <item name="android:textColorSecondary">#6B7280</item>
+    </style>
+
+    <!-- 明确要浅色：系统是深色时也用它 -->
+    <style name="AppThemeLight" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">#3B6FE0</item>
+        <item name="android:colorPrimaryDark">#F5F6F8</item>
+        <item name="android:colorAccent">#3B6FE0</item>
+        <item name="android:statusBarColor">#F5F6F8</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:windowBackground">#F5F6F8</item>
+        <item name="android:textColorPrimary">#14161A</item>
+        <item name="android:textColorSecondary">#6B7280</item>
+    </style>
+
+    <!-- 明确要深色：系统是浅色时也用它 -->
+    <style name="AppThemeDark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#6E9BFF</item>
+        <item name="android:colorPrimaryDark">#0E1013</item>
+        <item name="android:colorAccent">#6E9BFF</item>
+        <item name="android:statusBarColor">#0E1013</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:navigationBarColor">#0E1013</item>
+        <item name="android:windowBackground">#0E1013</item>
+        <item name="android:textColorPrimary">#E6E9EE</item>
+        <item name="android:textColorSecondary">#9AA0A8</item>
+        <item name="android:colorBackground">#0E1013</item>
+    </style>
+</resources>

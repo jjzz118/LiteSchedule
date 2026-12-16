@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  桌面卡片（矮尺寸用：一行 / 一行半高）。与 App「今日」页顶部主卡片同款：
+  白底圆角 + 左上角课程色柔光 + 标签 + 大字 + 分隔线 + 下节课。
+  柔光已经并进 @drawable/wg_card_N 底色里，这里不再单独放色条 View。
+  注意：RemoteViews 只允许 @RemoteView 标注的控件，分隔线用 TextView 实现，
+  不能用裸 View（裸 View 会让卡片加载直接抛「Class not allowed to be inflated」）。
+  高尺寸（4×2 及以上）走 widget_card_tall.xml，两边 id 必须一致。
+
+  标签没有底色，只有一圈文字同色的 1dp 细描边（运行时按深浅色 / 是否上课换
+  wg_pill_line* 四个 shape），所以布局里不写 android:background。
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/wg_card_0">
+
+    <LinearLayout
+        android:id="@+id/w_body"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_vertical"
+        android:orientation="vertical"
+        android:paddingLeft="18dp"
+        android:paddingRight="16dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="10dp">
+
+        <TextView
+            android:id="@+id/w_pill"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
+            android:paddingTop="5dp"
+            android:paddingBottom="5dp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:textColor="#6E767F"
+            android:includeFontPadding="false"
+            android:text="今天没课" />
+
+        <TextView
+            android:id="@+id/w_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="7dp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:textSize="22sp"
+            android:textStyle="bold"
+            android:textColor="#14161A"
+            android:includeFontPadding="false"
+            android:text="全天自由" />
+
+        <!-- 矮卡片永远不画进度条，但 id 必须和高卡片一致，否则 setProgressBar 会找不到控件 -->
+        <ProgressBar
+            android:id="@+id/w_prog"
+            style="@android:style/Widget.ProgressBar.Horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="4dp"
+            android:layout_marginTop="8dp"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/wg_prog"
+            android:indeterminate="false"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/w_div"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="8dp"
+            android:background="#EFF1F4" />
+
+        <TextView
+            android:id="@+id/w_next"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="7dp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:textSize="12.5sp"
+            android:textColor="#6B7280"
+            android:includeFontPadding="false"
+            android:text="下节课  明天 15:25  工程制图D  ·  M5-310" />
+    </LinearLayout>
+</FrameLayout>

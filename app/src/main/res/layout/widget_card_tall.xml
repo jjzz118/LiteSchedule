@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  桌面卡片（高尺寸用：4×2 及以上）。
+  结构：上面一大块（标签 + 大字，在剩余高度里垂直居中）＋ 一条分隔线 ＋ 底部「下节课」一行。
+  分隔线贴着底栏，是「主内容和底栏」的分界，看着是有意画的，不会像三行等分那样横在中间乱插一杠。
+
+  w_top 用 0dp + weight=1 是刻意的：权重只有在「父布局自己撑满了高度」时才有东西可分，
+  所以 w_body 是 match_parent，w_top 吃掉除底栏以外的全部高度，卡片越高大字区越空、
+  大字在中间越松快，同时底栏始终贴着卡片下边，不会浮在中间。
+
+  注意：RemoteViews 只允许 @RemoteView 标注的控件，分隔线用 TextView 实现，
+  不能用裸 View（裸 View 会让卡片加载直接抛「Class not allowed to be inflated」）。
+  矮尺寸（4×1）走 widget_card.xml，两边 id 必须一致。
+
+  标签没有底色，只有一圈文字同色的 1dp 细描边（运行时按深浅色 / 是否上课换
+  wg_pill_line* 四个 shape），所以布局里不写 android:background。
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/wg_card_0">
+
+    <LinearLayout
+        android:id="@+id/w_body"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingLeft="18dp"
+        android:paddingRight="16dp"
+        android:paddingTop="14dp"
+        android:paddingBottom="14dp">
+
+        <LinearLayout
+            android:id="@+id/w_top"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/w_pill"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingLeft="12dp"
+                android:paddingRight="12dp"
+                android:paddingTop="5dp"
+                android:paddingBottom="5dp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textSize="12.5sp"
+                android:textStyle="bold"
+                android:textColor="#6E767F"
+                android:includeFontPadding="false"
+                android:text="今天没课" />
+
+            <TextView
+                android:id="@+id/w_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="9dp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textSize="26sp"
+                android:textStyle="bold"
+                android:textColor="#14161A"
+                android:includeFontPadding="false"
+                android:text="全天自由" />
+
+            <!--
+              上课进度条：只有「正在上课」时才显示（WidgetProvider 里 setViewVisibility）。
+              RemoteViews 允许远程调用的 ProgressBar 方法只有 setProgressBar，
+              改不了 progressDrawable，所以颜色统一用 App 强调蓝。
+            -->
+            <ProgressBar
+                android:id="@+id/w_prog"
+                style="@android:style/Widget.ProgressBar.Horizontal"
+                android:layout_width="match_parent"
+                android:layout_height="4dp"
+                android:layout_marginTop="12dp"
+                android:max="100"
+                android:progress="0"
+                android:progressDrawable="@drawable/wg_prog"
+                android:indeterminate="false"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/w_div"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="10dp"
+            android:background="#EFF1F4" />
+
+        <TextView
+            android:id="@+id/w_next"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:textSize="12.5sp"
+            android:textColor="#6B7280"
+            android:includeFontPadding="false"
+            android:text="下节课  明天 15:25  工程制图D  ·  M5-310" />
+    </LinearLayout>
+</FrameLayout>

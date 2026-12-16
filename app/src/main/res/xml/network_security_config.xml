@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  明文流量白名单。
+
+  教务系统是 http（学校服务器 80 口，https 会被 302 踢回来），所以不能一刀切关掉明文，
+  但也不必对所有站点开放：
+
+  - base-config 关掉明文：以后任何代码/WebView 想连一个 http 站点，系统会直接拒绝，
+    钓鱼页、被劫持的 http 页面进不来；
+  - 只对国内高校域名（edu.cn 及其子域）放行明文，
+    保证「从教务系统导入」还能打开学校页面；
+  - 信任锚只留系统证书，不塞任何自定义 CA，堵死「装个证书就能解密流量」的路子。
+
+  注意：本应用同步课表走的是自己写的 Socket/TLS 客户端（Http.java），
+  不经过系统这套策略，所以收紧这里不影响每天的课表同步，只影响 WebView 里的页面加载。
+  Android 6（API 23）不认这个文件，那一档仍由 usesCleartextTraffic="true" 兜着，
+  这是老系统的能力上限，不是漏配。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">edu.cn</domain>
+    </domain-config>
+</network-security-config>

@@ -1,0 +1,26 @@
+# AGENTS.md
+
+Engineering guidelines and repository conventions for **LiteSchedule** (轻课表).
+
+## Build & Tech Stack
+
+- **Language & UI**: Pure Java 11 on Android Framework Views and `Canvas` (zero third-party runtime dependencies; keep APK lightweight).
+- **Build System**: Gradle `9.9.1`, AGP `9.5.1` (`compileSdk 37`, `minSdk 23`, `targetSdk 34`).
+- **Path & CI Settings**:
+  - `android.overridePathCheck=true` in `gradle.properties` supports non-ASCII paths on Windows.
+  - `settings.gradle.kts` prepends Google's Maven Central mirror when `CI=true` to avoid HTTP 429 rate limits on GitHub Actions.
+- **Verification**: Run `gradle testDebugUnitTest assembleRelease` (or `.\build-release.ps1` on Windows) before committing.
+
+## Key Modules
+
+- `com.liteschedule.app.MainActivity`: Today view, Week grid, 5-page Settings architecture, and update dialogs. Keep setting sub-page structure consistent with `SettingsStructureTest`.
+- `Store`, `SecureStore`, `Privacy`: Local JSON schedule storage (`SharedPreferences "kcb"`), Keystore AES-256/GCM credential storage (`"kcb_secure"`), sensitive field redaction, and WebView trace cleanup.
+- `WeekView`, `Widget`, `WidgetProvider`: Canvas week schedule and AppWidget rendering. Do not use `RemoteViews.setInt(id, "setGravity", ...)` on `TextView` (breaks widget loading on certain ROMs).
+- `WebImport`, `AutoLogin`, `KcbJson`, `Net`, `Http`, `Dns`: Edu-system WebView import, background re-login, tolerant JSON parser, and DoH-backed fallback HTTP client.
+- `Updater` & `ApkProvider`: Default source `jjzz118/LiteSchedule`. Reads `releases/latest/download/version.json` across built-in China-accessible proxies (`gh-proxy.com`, `hk.gh-proxy.com`, `ghfast.top`) before falling back to direct GitHub and Releases API; validates ZIP header, SHA-256, package name, and signing certificate prior to `content://` install.
+
+## Release Workflow & Security
+
+- **CI Release**: `.github/workflows/release.yml` extracts `versionName` and `versionCode` from `app/build.gradle.kts` on push to `main`/`master`. When tag `v<versionName>` does not yet exist, CI runs unit tests, builds the signed Release APK from repository Secrets, generates `version.json` (`sha256` + `size`), and publishes the GitHub Release.
+- **Versioning**: Increment `versionCode` and update `versionName` in `app/build.gradle.kts` for every new release.
+- **Secrets Hygiene**: Never commit `keystore/`, `keystore.properties`, `local.properties`, `*.jks`, `*.apk`, or `releases/`.

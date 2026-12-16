@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 系统开深色时：清单里的启动主题跟着变暗，避免冷启动闪白 -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#6E9BFF</item>
+        <item name="android:colorPrimaryDark">#0E1013</item>
+        <item name="android:colorAccent">#6E9BFF</item>
+        <item name="android:statusBarColor">#0E1013</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:navigationBarColor">#0E1013</item>
+        <item name="android:windowBackground">#0E1013</item>
+        <item name="android:textColorPrimary">#E6E9EE</item>
+        <item name="android:textColorSecondary">#9AA0A8</item>
+        <item name="android:colorBackground">#0E1013</item>
+    </style>
+
+    <!-- AppThemeLight / AppThemeDark 故意不在本文件覆盖：
+         前者的 values 版本本来就是浅色、后者本来就是深色，
+         于是「系统深色 + App 选浅色」「系统浅色 + App 选深色」两种错位都能解析对。 -->
+</resources>
