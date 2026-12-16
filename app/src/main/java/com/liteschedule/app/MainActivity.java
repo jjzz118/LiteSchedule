@@ -1622,8 +1622,8 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             grid.addView(wv, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            float w = Math.max(getResources().getDisplayMetrics().widthPixels * 0.14f,
-                    Math.abs(oldGrid.getTranslationX()) + Ui.dp(48));
+            float w = Math.max(getResources().getDisplayMetrics().widthPixels * 0.25f,
+                    Math.abs(oldGrid.getTranslationX()) + Ui.dp(64));
             Fx.swap(oldGrid, wv, dir, w, 240L, new Runnable() {
                 public void run() {
                     if (oldGrid.getParent() == grid) grid.removeView(oldGrid);

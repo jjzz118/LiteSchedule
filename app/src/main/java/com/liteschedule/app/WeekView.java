@@ -60,6 +60,9 @@ public class WeekView extends View {
     private float offX = 0f, offY = 0f;
     private float maxOffX = 0f, maxOffY = 0f;
     private float downX, downY, lastX, lastY;
+    /** 屏幕坐标系起手点与时间：避免 translationX 改变本地 getX() 引发拖拽抖动 */
+    private float downRawX, downRawY;
+    private long downAt = 0L;
     private boolean dragging = false;
     /** 未横向放大时的跟手翻周状态 */
     private boolean swipingWeek = false;
@@ -83,8 +86,8 @@ public class WeekView extends View {
         super(c);
         cText = Theme.c("#2A2F36", "#E6E9EE");
         cText2 = Theme.c("#8F959E", "#8A9099");
-        cText3 = Theme.c("#B8B2A6", "#6E747C");
-        cLine = Theme.c("#E7E4DC", "#262B33");
+        cText3 = Theme.c("#B8BFC8", "#6E747C");
+        cLine = Theme.c("#EAEDF2", "#262B33");
         cAccent = Theme.accent();
         cBg = Theme.bg();   // 与窗口背景同色：拖动时盖住漏过来的内容
         dashPaint.setStyle(Paint.Style.STROKE);
@@ -288,11 +291,10 @@ public class WeekView extends View {
         c.clipRect(0f, headH, leftW, h);
         c.translate(0f, -offY);
 
-        fp.setColor(cLine);
-        fp.setStrokeWidth(Math.max(1f, Ui.density * 0.5f));
+        dashPaint.setColor(cLine);
         for (int i = 0; i <= rows; i++) {
             float y = headH + i * rowH;
-            c.drawLine(0f, y, leftW, y, fp);
+            c.drawLine(0f, y, leftW, y, dashPaint);
         }
 
         float sNum = sp(8.5f * ts);
@@ -571,32 +573,35 @@ public class WeekView extends View {
                 animate().cancel();
                 downX = lastX = e.getX();
                 downY = lastY = e.getY();
+                downRawX = e.getRawX();
+                downRawY = e.getRawY();
+                downAt = System.currentTimeMillis();
                 dragging = false;
                 swipingWeek = false;
                 didScale = false;
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (didScale) return true;
-                float rawDx = e.getX() - downX;
-                float rawDy = e.getY() - downY;
+                float rawDx = e.getRawX() - downRawX;
+                float rawDy = e.getRawY() - downRawY;
                 if (!dragging && (Math.abs(rawDx) > slop || Math.abs(rawDy) > slop)) {
                     dragging = true;
                     lastX = e.getX();
                     lastY = e.getY();
                     if (swipeListener != null && maxOffX <= 2f
-                            && Math.abs(rawDx) > Math.abs(rawDy) * 1.15f) {
+                            && Math.abs(rawDx) > Math.abs(rawDy) * 1.05f) {
                         swipingWeek = true;
                     }
                     return true;
                 }
                 if (swipingWeek) {
                     boolean atEdge = (rawDx > 0f && week <= 1) || (rawDx < 0f && week >= S.totalWeeks);
-                    float tx = atEdge ? (rawDx * 0.22f) : (rawDx * 0.65f);
-                    float maxDrag = Math.max(Ui.dp(96), getWidth() * 0.36f);
+                    float tx = atEdge ? (rawDx * 0.22f) : (rawDx * 0.82f);
+                    float maxDrag = Math.max(Ui.dp(120), getWidth() * 0.45f);
                     if (tx > maxDrag) tx = maxDrag;
                     if (tx < -maxDrag) tx = -maxDrag;
                     setTranslationX(tx);
-                    float fade = Math.min(0.28f, Math.abs(tx) / Math.max(1f, getWidth() * 0.85f));
+                    float fade = Math.min(0.20f, Math.abs(tx) / Math.max(1f, getWidth()));
                     setAlpha(1f - fade);
                     return true;
                 }
@@ -615,10 +620,13 @@ public class WeekView extends View {
                     return true;
                 }
                 if (swipingWeek) {
-                    float dx = e.getX() - downX;
-                    float minSwipe = Ui.dp(56);
-                    boolean canPrev = dx > minSwipe && week > 1;
-                    boolean canNext = dx < -minSwipe && week < S.totalWeeks;
+                    float dx = e.getRawX() - downRawX;
+                    long dt = Math.max(1L, System.currentTimeMillis() - downAt);
+                    float vx = Math.abs(dx) / dt; // px / ms
+                    boolean triggered = Math.abs(dx) >= Ui.dp(44)
+                            || (Math.abs(dx) >= Ui.dp(22) && vx >= 0.40f);
+                    boolean canPrev = triggered && dx > 0f && week > 1;
+                    boolean canNext = triggered && dx < 0f && week < S.totalWeeks;
                     swipingWeek = false;
                     dragging = false;
                     if (swipeListener != null && (canPrev || canNext)) {
@@ -630,6 +638,19 @@ public class WeekView extends View {
                     return true;
                 }
                 if (dragging) {
+                    // 兜底：如果用户横向轻甩但未进 swipingWeek，依然支持翻周
+                    float dx = e.getRawX() - downRawX;
+                    float dy = e.getRawY() - downRawY;
+                    if (swipeListener != null && maxOffX <= 2f
+                            && Math.abs(dx) >= Ui.dp(44)
+                            && Math.abs(dx) > Math.abs(dy) * 1.2f) {
+                        boolean canPrev = dx > 0f && week > 1;
+                        boolean canNext = dx < 0f && week < S.totalWeeks;
+                        if (canPrev || canNext) {
+                            Fx.haptic(this);
+                            swipeListener.onSwipe(canNext ? 1 : -1);
+                        }
+                    }
                     dragging = false;
                 } else {
                     onTap(e.getX(), e.getY());
