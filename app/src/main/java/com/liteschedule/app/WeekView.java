@@ -29,11 +29,17 @@ public class WeekView extends View {
         void onSwipe(int delta);
     }
 
+    public interface OnEmptySlotClick {
+        /** day: 1..7, period: 1..rows */
+        void onEmpty(int day, int period);
+    }
+
     private Store S;
     private int week = 1;
     private int todayDow = 0;
     private OnCourseClick listener;
     private OnWeekSwipe swipeListener;
+    private OnEmptySlotClick emptyListener;
     private final ScaleGestureDetector scaleDetector;
     private boolean didScale = false;
     private float scaleRowAcc = 100f, scaleColAcc = 100f;
@@ -104,6 +110,10 @@ public class WeekView extends View {
 
     public void setOnWeekSwipe(OnWeekSwipe l) {
         this.swipeListener = l;
+    }
+
+    public void setOnEmptySlotClick(OnEmptySlotClick l) {
+        this.emptyListener = l;
     }
 
     public void bind(Store s, int week, OnCourseClick l) {
@@ -180,7 +190,7 @@ public class WeekView extends View {
         c.clipRect(0f, 0f, w, headH);
         c.translate(-offX, 0f);
         if (todayDow >= 1) {
-            fp.setColor(Theme.c("#0B3B6FE0", "#1A6E9BFF"));
+            fp.setColor(Theme.soften(cAccent, Theme.dark() ? 0.14f : 0.06f));
             float x0 = leftW + (todayDow - 1) * cellW;
             c.drawRect(x0, 0f, x0 + cellW, headH, fp);
         }
@@ -207,7 +217,7 @@ public class WeekView extends View {
         c.translate(-offX, -offY);
 
         if (todayDow >= 1) {
-            fp.setColor(Theme.c("#0B3B6FE0", "#1A6E9BFF"));
+            fp.setColor(Theme.soften(cAccent, Theme.dark() ? 0.12f : 0.055f));
             float x0 = leftW + (todayDow - 1) * cellW;
             c.drawRect(x0, headH, x0 + cellW, headH + rowH * rows, fp);
         }
@@ -220,7 +230,16 @@ public class WeekView extends View {
         }
 
         for (int d = 1; d <= 7; d++) {
-            drawDay(c, S.coursesOn(d, week), d);
+            ArrayList<Store.Course> active = S.coursesOn(d, week);
+            if (S.showGhostCourses) {
+                drawGhostDay(c, active, d);
+            }
+            drawDay(c, active, d);
+        }
+
+        // 本周今日列的实时当前时刻线
+        if (todayDow >= 1) {
+            drawNowLine(c, rows);
         }
         c.restore();
 
@@ -345,14 +364,24 @@ public class WeekView extends View {
         if (y1 <= y0) return;
 
         int col = Theme.course(Color.parseColor(co.color));
+        float radius = Ui.dp(8);
         rc.set(x0, y0, x1, y1);
         // 深色底上同样的透明度更看不清，块面稍微补一点
-        fp.setColor(Color.argb(Theme.dark() ? 42 : 28,
+        fp.setStyle(Paint.Style.FILL);
+        fp.setColor(Color.argb(Theme.dark() ? 46 : 30,
                 Color.red(col), Color.green(col), Color.blue(col)));
-        c.drawRoundRect(rc, Ui.dp(6), Ui.dp(6), fp);
+        c.drawRoundRect(rc, radius, radius, fp);
 
-        // 左侧色条
-        rc.set(x0, y0, x0 + Ui.dp(2.5f), y1);
+        // 极淡同色描边，增加卡片层次感
+        fp.setStyle(Paint.Style.STROKE);
+        fp.setStrokeWidth(Math.max(1f, Ui.density * 0.75f));
+        fp.setColor(Color.argb(Theme.dark() ? 88 : 54,
+                Color.red(col), Color.green(col), Color.blue(col)));
+        c.drawRoundRect(rc, radius, radius, fp);
+        fp.setStyle(Paint.Style.FILL);
+
+        // 左侧圆角高光色条
+        rc.set(x0 + Ui.dp(0.5f), y0 + Ui.dp(4), x0 + Ui.dp(3.2f), y1 - Ui.dp(4));
         fp.setColor(col);
         c.drawRoundRect(rc, Ui.dp(2), Ui.dp(2), fp);
 
@@ -576,5 +605,100 @@ public class WeekView extends View {
                 return;
             }
         }
+        int rows = S.rows();
+        if (emptyListener != null && row >= 1 && row <= rows) {
+            emptyListener.onEmpty(day, row);
+        }
+    }
+
+    /** 浅灰绘制非本周课程（跳过已被本周课程占用的格子，方便查看整学期空档） */
+    private void drawGhostDay(Canvas c, ArrayList<Store.Course> active, int day) {
+        for (int i = 0; i < S.courses.size(); i++) {
+            Store.Course co = S.courses.get(i);
+            if (co.day != day || co.hasWeek(week)) continue;
+            boolean clash = false;
+            for (int k = 0; k < active.size(); k++) {
+                Store.Course a = active.get(k);
+                if (a.from <= co.to && a.to >= co.from) {
+                    clash = true;
+                    break;
+                }
+            }
+            if (clash) continue;
+
+            float x0 = leftW + (day - 1) * cellW + Ui.dp(1.5f);
+            float x1 = leftW + day * cellW - Ui.dp(1.5f);
+            float y0 = headH + (co.from - 1) * rowH + Ui.dp(2);
+            float y1 = headH + co.to * rowH - Ui.dp(2);
+            if (y1 <= y0) continue;
+
+            rc.set(x0, y0, x1, y1);
+            fp.setStyle(Paint.Style.FILL);
+            fp.setColor(Theme.c("#146B7280", "#1F9AA0A8"));
+            c.drawRoundRect(rc, Ui.dp(7), Ui.dp(7), fp);
+
+            fp.setStyle(Paint.Style.STROKE);
+            fp.setStrokeWidth(Math.max(1f, Ui.density * 0.6f));
+            fp.setColor(Theme.c("#286B7280", "#309AA0A8"));
+            c.drawRoundRect(rc, Ui.dp(7), Ui.dp(7), fp);
+            fp.setStyle(Paint.Style.FILL);
+
+            float padH = Ui.dp(4.5f);
+            float maxW = Math.max(Ui.dp(8), (x1 - x0) - padH * 2);
+            tp.setTextAlign(Paint.Align.LEFT);
+            tp.setTypeface(Typeface.DEFAULT);
+            tp.setColor(Theme.c("#9AA0A8", "#5E646E"));
+            tp.setTextSize(sp(7.8f * cs));
+            drawWrap(c, "[非本周] " + co.name, x0 + padH, y0 + Ui.dp(4) + tp.getTextSize(),
+                    maxW, tp.getTextSize() * 1.2f, Math.max(1, (int) ((y1 - y0 - Ui.dp(8)) / (tp.getTextSize() * 1.25f))), tp);
+        }
+    }
+
+    /** 在本周今日列画出当前实时时刻红线与左侧圆点 */
+    private void drawNowLine(Canvas c, int rows) {
+        if (S.ps == null || S.pe == null || S.ps.length == 0 || S.pe.length == 0) return;
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        int nowMin = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE);
+        int maxIdx = Math.min(rows, Math.min(S.ps.length, S.pe.length));
+        if (maxIdx <= 0) return;
+
+        int firstStart = Store.minOf(S.ps[0]);
+        int lastEnd = Store.minOf(S.pe[maxIdx - 1]);
+        if (nowMin < firstStart - 30 || nowMin > lastEnd + 30) return;
+
+        float fracRow = -1f;
+        if (nowMin <= firstStart) {
+            fracRow = 0f;
+        } else if (nowMin >= lastEnd) {
+            fracRow = maxIdx;
+        } else {
+            for (int i = 0; i < maxIdx; i++) {
+                int sMin = Store.minOf(S.ps[i]);
+                int eMin = Store.minOf(S.pe[i]);
+                if (nowMin >= sMin && nowMin <= eMin) {
+                    fracRow = i + (nowMin - sMin) / (float) Math.max(1, eMin - sMin);
+                    break;
+                }
+                if (i + 1 < maxIdx) {
+                    int nextStart = Store.minOf(S.ps[i + 1]);
+                    if (nowMin > eMin && nowMin < nextStart) {
+                        fracRow = i + 1f;
+                        break;
+                    }
+                }
+            }
+        }
+        if (fracRow < 0f) return;
+
+        float y = headH + fracRow * rowH;
+        float x0 = leftW + (todayDow - 1) * cellW;
+        float x1 = x0 + cellW;
+        int lineColor = Theme.danger();
+
+        fp.setStyle(Paint.Style.FILL);
+        fp.setColor(lineColor);
+        fp.setStrokeWidth(Math.max(2f, Ui.dp(1.6f)));
+        c.drawLine(x0 + Ui.dp(3), y, x1 - Ui.dp(1), y, fp);
+        c.drawCircle(x0 + Ui.dp(3.5f), y, Ui.dp(3.2f), fp);
     }
 }

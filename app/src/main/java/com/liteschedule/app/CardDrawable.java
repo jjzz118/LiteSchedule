@@ -59,6 +59,15 @@ public class CardDrawable extends Drawable {
             c.clipPath(path);
             c.drawRect(r, gp);
             c.restore();
+
+            // 微妙的 1dp 内描边：深色模式下让卡片轮廓更有玻璃质感
+            float sw = Math.max(1f, Ui.density * 0.9f);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(sw);
+            p.setColor(Theme.c("#12000000", "#22FFFFFF"));
+            r.inset(sw * 0.5f, sw * 0.5f);
+            c.drawRoundRect(r, Math.max(0f, radius - sw * 0.5f), Math.max(0f, radius - sw * 0.5f), p);
+            p.setStyle(Paint.Style.FILL);
         } else if (barW > 0f) {
             path.reset();
             path.addRoundRect(r, radius, radius, Path.Direction.CW);

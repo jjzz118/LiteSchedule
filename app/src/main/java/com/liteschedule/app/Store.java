@@ -263,6 +263,8 @@ public class Store {
 
     /** 课前提醒提前分钟数（0 = 关闭；常用 10 / 15 / 30） */
     public int reminderMinutes = 0;
+    /** 周课表是否浅灰显示非本周课程（默认关，开启后方便查看全学期空档） */
+    public boolean showGhostCourses = false;
     /** 当前激活的课表档案信息（支持多课表切换） */
     public String activeProfileId = "default";
     public String activeProfileName = "我的课表";
@@ -1096,6 +1098,7 @@ public class Store {
             o.put("eduXnm", eduXnm);
             o.put("eduXqm", eduXqm);
             o.put("reminderMinutes", reminderMinutes);
+            o.put("showGhostCourses", showGhostCourses);
             o.put("activeProfileId", activeProfileId);
             o.put("activeProfileName", activeProfileName);
             o.put("dayOverrides", overridesToJson(dayOverrides));
@@ -1299,6 +1302,7 @@ public class Store {
             eduXnm = o.optInt("eduXnm", 0);
             eduXqm = o.optInt("eduXqm", 3);
             reminderMinutes = Math.max(0, Math.min(60, o.optInt("reminderMinutes", 0)));
+            showGhostCourses = o.optBoolean("showGhostCourses", false);
             activeProfileId = o.optString("activeProfileId", "default");
             if (activeProfileId.length() == 0) activeProfileId = "default";
             activeProfileName = o.optString("activeProfileName", "我的课表");

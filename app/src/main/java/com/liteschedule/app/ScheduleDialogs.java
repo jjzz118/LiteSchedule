@@ -1,9 +1,7 @@
 package com.liteschedule.app;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.DatePickerDialog;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.os.Build;
 import android.text.InputType;
@@ -19,12 +17,11 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Calendar;
-import java.util.Date;
 import java.util.Map;
 
 /**
- * 模块化弹窗与导出工具：
- * 1. 自有深浅色主题的更新下载进度弹窗（替代已废弃的 ProgressDialog）
+ * 统一底部抽屉（BottomSheet）风格的模块化弹窗与导出工具：
+ * 1. 自有深浅色主题的更新下载进度抽屉
  * 2. 多课表切换与管理（新建 / 复制 / 切换 / 重命名 / 删除）
  * 3. 节假日调休 / 停课覆写管理
  * 4. 课前通知提醒配置（Android 13+ 自动申请通知权限）
@@ -38,16 +35,16 @@ public class ScheduleDialogs {
         void refresh();
     }
 
-    /* ================= 主题化更新进度弹窗 ================= */
+    /* ================= 主题化更新进度抽屉 ================= */
 
     public static class DownloadDialog {
-        public final AlertDialog dialog;
+        public final BottomSheet sheet;
         private final BarView bar;
         private final TextView status;
         private final TextView pctText;
 
-        private DownloadDialog(AlertDialog dialog, BarView bar, TextView status, TextView pctText) {
-            this.dialog = dialog;
+        private DownloadDialog(BottomSheet sheet, BarView bar, TextView status, TextView pctText) {
+            this.sheet = sheet;
             this.bar = bar;
             this.status = status;
             this.pctText = pctText;
@@ -67,10 +64,7 @@ public class ScheduleDialogs {
         }
 
         public void dismissSafe() {
-            try {
-                if (dialog != null && dialog.isShowing()) dialog.dismiss();
-            } catch (Throwable ignored) {
-            }
+            sheet.dismiss();
         }
 
         private static String formatKb(long bytes) {
@@ -81,179 +75,176 @@ public class ScheduleDialogs {
     }
 
     public static DownloadDialog showDownloadProgress(Activity a, String versionLabel) {
-        LinearLayout root = Ui.col(a);
-        root.setPadding(Ui.dp(22), Ui.dp(18), Ui.dp(22), Ui.dp(18));
-        root.setBackgroundColor(Theme.card());
-
-        LinearLayout header = Ui.rowFull(a);
         String titleStr = (versionLabel != null && versionLabel.length() > 0)
                 ? ("正在下载 v" + versionLabel) : "正在下载更新包";
-        header.addView(Ui.tv(a, titleStr, 16f, Theme.text(), true),
-                Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView pct = Ui.tv(a, "0%", 14f, Theme.accent(), true);
+        BottomSheet bs = BottomSheet.create(a, titleStr, "自动择优连接国内加速线路", false, false);
+
+        LinearLayout header = Ui.rowFull(a);
+        TextView status = Ui.tv(a, "正在连接服务器…", 13f, Theme.text2(), false);
+        header.addView(status, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView pct = Ui.tv(a, "0%", 15f, Theme.accent(), true);
         header.addView(pct);
-        root.addView(header);
+        bs.body.addView(header);
 
         BarView bar = new BarView(a);
         bar.set(0f, Theme.accent());
         LinearLayout.LayoutParams blp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(14));
-        blp.topMargin = Ui.dp(14);
-        blp.bottomMargin = Ui.dp(10);
-        root.addView(bar, blp);
+        blp.topMargin = Ui.dp(12);
+        blp.bottomMargin = Ui.dp(6);
+        bs.body.addView(bar, blp);
 
-        TextView status = Ui.tv(a, "正在择优连接国内加速线路…", 12.5f, Theme.text3(), false);
-        root.addView(status);
-
-        AlertDialog dlg = new AlertDialog.Builder(a)
-                .setView(root)
-                .setCancelable(false)
-                .create();
-        dlg.show();
-        return new DownloadDialog(dlg, bar, status, pct);
+        bs.show();
+        return new DownloadDialog(bs, bar, status, pct);
     }
 
     /* ================= 多课表切换与管理 ================= */
 
     public static void showProfileManager(final Activity a, final Store s, final OnChanged cb) {
-        final ArrayList<String> ids = new ArrayList<String>();
-        final ArrayList<String> labels = new ArrayList<String>();
-        ids.add(s.activeProfileId);
-        labels.add("✓ " + s.activeProfileName + "（当前 · " + s.courses.size() + " 门课）");
-        for (int i = 0; i < s.profiles.size(); i++) {
-            Store.ScheduleProfile p = s.profiles.get(i);
-            ids.add(p.id);
-            labels.add(p.name + "（" + p.courses.size() + " 门课）");
-        }
-        String[] items = labels.toArray(new String[0]);
+        final BottomSheet bs = BottomSheet.create(a, "切换课表",
+                "当前共 " + s.profileCount() + " 份课表，可分别维护学期与课程", true, true);
 
-        new AlertDialog.Builder(a)
-                .setTitle("切换课表")
-                .setItems(items, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        String chosenId = ids.get(w);
-                        if (chosenId.equals(s.activeProfileId)) {
-                            showActiveProfileActions(a, s, cb);
-                        } else if (s.switchProfile(chosenId)) {
-                            Toast.makeText(a, "已切换到「" + s.activeProfileName + "」", Toast.LENGTH_SHORT).show();
-                            cb.refresh();
-                        }
-                    }
-                })
-                .setPositiveButton("新建课表", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        showCreateProfileDialog(a, s, cb);
-                    }
-                })
-                .setNeutralButton("管理当前", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
+        bs.body.addView(BottomSheet.optionRow(a,
+                s.activeProfileName,
+                "当前使用中 · " + s.courses.size() + " 门课 · " + s.termStart,
+                true,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        bs.dismiss();
                         showActiveProfileActions(a, s, cb);
                     }
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+                }));
+
+        for (int i = 0; i < s.profiles.size(); i++) {
+            final Store.ScheduleProfile p = s.profiles.get(i);
+            bs.body.addView(BottomSheet.optionRow(a,
+                    p.name,
+                    p.courses.size() + " 门课 · " + (p.termStart.length() > 0 ? p.termStart : s.termStart),
+                    false,
+                    new View.OnClickListener() {
+                        public void onClick(View v) {
+                            bs.dismiss();
+                            if (s.switchProfile(p.id)) {
+                                Toast.makeText(a, "已切换到「" + s.activeProfileName + "」", Toast.LENGTH_SHORT).show();
+                                cb.refresh();
+                            }
+                        }
+                    }));
+        }
+
+        bs.addButton(a, "重命名当前", false, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                bs.dismiss();
+                showActiveProfileActions(a, s, cb);
+            }
+        });
+        bs.addButton(a, "+ 新建课表", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                bs.dismiss();
+                showCreateProfileDialog(a, s, cb);
+            }
+        });
+        bs.show();
     }
 
     private static void showCreateProfileDialog(final Activity a, final Store s, final OnChanged cb) {
-        LinearLayout box = Ui.col(a);
-        box.setPadding(Ui.dp(20), Ui.dp(10), Ui.dp(20), Ui.dp(4));
+        final BottomSheet bs = BottomSheet.create(a, "新建课表",
+                "适合区分不同学期或收藏舍友/对象课表", false, true);
         final EditText et = makeEditText(a, "", "例如：大二下学期 / 舍友课表");
-        box.addView(et);
+        bs.body.addView(et);
 
-        new AlertDialog.Builder(a)
-                .setTitle("新建课表")
-                .setView(box)
-                .setPositiveButton("空白创建", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        s.createProfile(et.getText().toString(), false);
-                        Toast.makeText(a, "已新建并切换到「" + s.activeProfileName + "」", Toast.LENGTH_SHORT).show();
-                        cb.refresh();
-                    }
-                })
-                .setNeutralButton("复制当前课程", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        s.createProfile(et.getText().toString(), true);
-                        Toast.makeText(a, "已复制创建「" + s.activeProfileName + "」", Toast.LENGTH_SHORT).show();
-                        cb.refresh();
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        bs.addButton(a, "复制当前课程", false, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                s.createProfile(et.getText().toString(), true);
+                bs.dismiss();
+                Toast.makeText(a, "已复制创建「" + s.activeProfileName + "」", Toast.LENGTH_SHORT).show();
+                cb.refresh();
+            }
+        });
+        bs.addButton(a, "空白创建", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                s.createProfile(et.getText().toString(), false);
+                bs.dismiss();
+                Toast.makeText(a, "已新建并切换到「" + s.activeProfileName + "」", Toast.LENGTH_SHORT).show();
+                cb.refresh();
+            }
+        });
+        bs.show();
     }
 
     private static void showActiveProfileActions(final Activity a, final Store s, final OnChanged cb) {
-        LinearLayout box = Ui.col(a);
-        box.setPadding(Ui.dp(20), Ui.dp(10), Ui.dp(20), Ui.dp(4));
+        final BottomSheet bs = BottomSheet.create(a, "管理当前课表",
+                "修改课表名称" + (s.profileCount() > 1 ? "或删除这份课表" : ""), false, true);
         final EditText et = makeEditText(a, s.activeProfileName, "课表名称");
-        box.addView(et);
+        bs.body.addView(et);
 
-        AlertDialog.Builder b = new AlertDialog.Builder(a)
-                .setTitle("当前课表：「" + s.activeProfileName + "」")
-                .setView(box)
-                .setPositiveButton("保存名称", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        String n = et.getText().toString().trim();
-                        if (n.length() > 0) {
-                            s.renameActiveProfile(n);
-                            Toast.makeText(a, "已重命名为「" + n + "」", Toast.LENGTH_SHORT).show();
-                            cb.refresh();
-                        }
-                    }
-                })
-                .setNegativeButton("取消", null);
         if (s.profileCount() > 1) {
-            b.setNeutralButton("删除这份课表", new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) {
+            bs.addButton(a, "删除课表", false, true, new View.OnClickListener() {
+                public void onClick(View v) {
                     if (s.deleteProfile(s.activeProfileId)) {
+                        bs.dismiss();
                         Toast.makeText(a, "已删除，当前课表：「" + s.activeProfileName + "」", Toast.LENGTH_SHORT).show();
                         cb.refresh();
                     }
                 }
             });
         }
-        b.show();
+        bs.addButton(a, "保存名称", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                String n = et.getText().toString().trim();
+                if (n.length() > 0) {
+                    s.renameActiveProfile(n);
+                    bs.dismiss();
+                    Toast.makeText(a, "已重命名为「" + n + "」", Toast.LENGTH_SHORT).show();
+                    cb.refresh();
+                }
+            }
+        });
+        bs.show();
     }
 
     /* ================= 节假日调休 / 停课覆写 ================= */
 
     public static void showDayOverrideManager(final Activity a, final Store s, final OnChanged cb) {
-        final ArrayList<String> keys = new ArrayList<String>();
-        final ArrayList<String> labels = new ArrayList<String>();
-        for (Map.Entry<String, String> entry : s.dayOverrides.entrySet()) {
-            keys.add(entry.getKey());
-            labels.add(entry.getKey() + "  →  " + Store.overrideLabel(entry.getValue()));
+        final BottomSheet bs = BottomSheet.create(a, "节假日调休 / 停课",
+                "今日页、周课表、桌面卡片、提醒与日历导出均自动生效", true, true);
+
+        if (s.dayOverrides.isEmpty()) {
+            TextView tip = Ui.tv(a, "还没有设置调休或停课日期。\n例如国庆可把某天设为「放假停课」，周末补课可设为「按周三课表上课」。",
+                    13f, Theme.text2(), false);
+            tip.setLineSpacing(Ui.dp(4), 1f);
+            tip.setBackground(Ui.bg(Theme.fillSoft(), 14));
+            tip.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(14));
+            bs.body.addView(tip);
+        } else {
+            for (Map.Entry<String, String> entry : s.dayOverrides.entrySet()) {
+                final String dateKey = entry.getKey();
+                final String desc = Store.overrideLabel(entry.getValue());
+                bs.body.addView(BottomSheet.optionRow(a,
+                        dateKey + "  ·  " + desc,
+                        "点击删除这条调休并恢复原课表",
+                        false,
+                        new View.OnClickListener() {
+                            public void onClick(View v) {
+                                s.removeDayOverride(dateKey);
+                                s.save();
+                                bs.dismiss();
+                                Toast.makeText(a, "已恢复 " + dateKey + " 正常课表", Toast.LENGTH_SHORT).show();
+                                cb.refresh();
+                            }
+                        }));
+            }
         }
 
-        AlertDialog.Builder b = new AlertDialog.Builder(a)
-                .setTitle("节假日调休 / 停课");
-        if (keys.isEmpty()) {
-            b.setMessage("还没有设置调休或停课日期。\n\n例如国庆放假可把某天设为「放假停课」，周末补班可设为「按周三课表上课」，今日页、周课表、桌面卡片和提醒都会自动生效。");
-        } else {
-            b.setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) {
-                    final String dateKey = keys.get(w);
-                    new AlertDialog.Builder(a)
-                            .setTitle("删除这条调休？")
-                            .setMessage(labels.get(w))
-                            .setPositiveButton("删除", new DialogInterface.OnClickListener() {
-                                public void onClick(DialogInterface d2, int w2) {
-                                    s.removeDayOverride(dateKey);
-                                    s.save();
-                                    Toast.makeText(a, "已恢复 " + dateKey + " 正常课表", Toast.LENGTH_SHORT).show();
-                                    cb.refresh();
-                                }
-                            })
-                            .setNegativeButton("取消", null)
-                            .show();
-                }
-            });
-        }
-        b.setPositiveButton("添加日期", new DialogInterface.OnClickListener() {
-            public void onClick(DialogInterface d, int w) {
+        bs.addButton(a, "关闭", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        bs.addButton(a, "+ 添加日期", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                bs.dismiss();
                 pickOverrideDate(a, s, cb);
             }
         });
-        b.setNegativeButton("关闭", null);
-        b.show();
+        bs.show();
     }
 
     private static void pickOverrideDate(final Activity a, final Store s, final OnChanged cb) {
@@ -274,19 +265,23 @@ public class ScheduleDialogs {
                         "按周日课表上课"
                 };
                 final String[] rules = {"OFF", "DAY:1", "DAY:2", "DAY:3", "DAY:4", "DAY:5", "DAY:6", "DAY:7"};
-                new AlertDialog.Builder(a)
-                        .setTitle(dateKey + " 怎么安排？")
-                        .setItems(choices, new DialogInterface.OnClickListener() {
-                            public void onClick(DialogInterface dlg, int idx) {
-                                s.setDayOverride(dateKey, rules[idx]);
-                                s.save();
-                                Toast.makeText(a, "已设置 " + dateKey + "：" + Store.overrideLabel(rules[idx]),
-                                        Toast.LENGTH_SHORT).show();
-                                cb.refresh();
-                            }
-                        })
-                        .setNegativeButton("取消", null)
-                        .show();
+                final BottomSheet bs = BottomSheet.create(a, dateKey + " 怎么安排？",
+                        "选择当天的临时课表规则", true, true);
+                for (int i = 0; i < choices.length; i++) {
+                    final String rule = rules[i];
+                    bs.body.addView(BottomSheet.optionRow(a, choices[i], "", false,
+                            new View.OnClickListener() {
+                                public void onClick(View v) {
+                                    s.setDayOverride(dateKey, rule);
+                                    s.save();
+                                    bs.dismiss();
+                                    Toast.makeText(a, "已设置 " + dateKey + "：" + Store.overrideLabel(rule),
+                                            Toast.LENGTH_SHORT).show();
+                                    cb.refresh();
+                                }
+                            }));
+                }
+                bs.show();
             }
         }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show();
     }
@@ -300,35 +295,32 @@ public class ScheduleDialogs {
 
     public static void showReminderPicker(final Activity a, final Store s, final OnChanged cb) {
         final String[] names = {"关闭提醒", "提前 10 分钟", "提前 15 分钟", "提前 30 分钟"};
+        final String[] subs = {"不发送课前通知", "上课前 10 分钟推送课程与教室", "上课前 15 分钟推送课程与教室", "上课前 30 分钟推送课程与教室"};
         final int[] mins = {0, 10, 15, 30};
-        int cur = 0;
-        for (int i = 0; i < mins.length; i++) {
-            if (mins[i] == s.reminderMinutes) {
-                cur = i;
-                break;
-            }
-        }
-        new AlertDialog.Builder(a)
-                .setTitle("课前通知提醒")
-                .setSingleChoiceItems(names, cur, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        int chosen = mins[w];
-                        s.reminderMinutes = chosen;
-                        s.save();
-                        d.dismiss();
-                        if (chosen > 0 && Build.VERSION.SDK_INT >= 33
-                                && !ReminderReceiver.hasNotificationPermission(a)) {
-                            a.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},
-                                    REQ_NOTIF_PERM);
+
+        final BottomSheet bs = BottomSheet.create(a, "课前通知提醒",
+                "零后台常驻，由系统闹钟按需准时唤醒提醒", false, true);
+        for (int i = 0; i < names.length; i++) {
+            final int chosen = mins[i];
+            bs.body.addView(BottomSheet.optionRow(a, names[i], subs[i], s.reminderMinutes == chosen,
+                    new View.OnClickListener() {
+                        public void onClick(View v) {
+                            s.reminderMinutes = chosen;
+                            s.save();
+                            bs.dismiss();
+                            if (chosen > 0 && Build.VERSION.SDK_INT >= 33
+                                    && !ReminderReceiver.hasNotificationPermission(a)) {
+                                a.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},
+                                        REQ_NOTIF_PERM);
+                            }
+                            Toast.makeText(a, chosen > 0
+                                    ? ("已开启：课前 " + chosen + " 分钟通知提醒")
+                                    : "已关闭课前提醒", Toast.LENGTH_SHORT).show();
+                            cb.refresh();
                         }
-                        Toast.makeText(a, chosen > 0
-                                ? ("已开启：课前 " + chosen + " 分钟通知提醒")
-                                : "已关闭课前提醒", Toast.LENGTH_SHORT).show();
-                        cb.refresh();
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                    }));
+        }
+        bs.show();
     }
 
     /* ================= 导出 .ics 日历文件 ================= */
@@ -364,8 +356,8 @@ public class ScheduleDialogs {
         e.setTextSize(14f);
         e.setTextColor(Theme.text());
         e.setHintTextColor(Theme.text3());
-        e.setPadding(Ui.dp(12), Ui.dp(10), Ui.dp(12), Ui.dp(10));
-        e.setBackground(Ui.bg(Theme.fillSoft(), 10));
+        e.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
+        e.setBackground(Ui.bg(Theme.fillSoft(), 12));
         e.setLayoutParams(Ui.full());
         return e;
     }

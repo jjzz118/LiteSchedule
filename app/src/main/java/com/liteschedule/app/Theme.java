@@ -5,14 +5,10 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 
 /**
- * 浅色 / 深色两套取值。
+ * 浅色 / 深色两套取值 + 5 套精选主题强调色盘。
  *
  * 用法：先在 Activity.onCreate 里 Theme.init(this)，之后一律从这里取色。
- * 浅色值就是以前写死在代码里的那套，所以白天看起来和原来完全一样。
- *
- * 三档主题存在 SharedPreferences("kcb") 的 themeMode 里：
- * 0 跟随系统（默认，等价于以前的行为）／1 始终浅色／2 始终深色。
- * 存在 Store 用的同一个偏好文件里，所以「清除全部数据」会连它一起清掉。
+ * 三档深浅模式与主题色序号统一存在 SharedPreferences("kcb")，清除全部数据时会一并复位。
  */
 public class Theme {
 
@@ -20,14 +16,21 @@ public class Theme {
     public static final int MODE_LIGHT = 1;
     public static final int MODE_DARK = 2;
 
+    public static final String[] ACCENT_NAMES = {"克莱因蓝", "森林绿", "暖琥珀", "薰衣草紫", "极简石墨"};
+    private static final String[] ACCENT_LIGHT = {"#3B6FE0", "#248A5E", "#C6721A", "#7B52C7", "#2A2F36"};
+    private static final String[] ACCENT_DARK  = {"#6E9BFF", "#4CC38A", "#F0A44B", "#AE87F5", "#DCE1EA"};
+
     private static final String PREF = "kcb";
     private static final String KEY = "themeMode";
+    private static final String KEY_ACCENT = "accentIndex";
 
     private static boolean dark = false;
     private static int mode = MODE_SYSTEM;
+    private static int accentIdx = 0;
 
     public static void init(Context c) {
         mode = readMode(c);
+        accentIdx = readAccent(c);
         dark = (mode == MODE_LIGHT) ? false
                 : (mode == MODE_DARK) ? true
                 : systemDark(c);
@@ -36,6 +39,10 @@ public class Theme {
     /** 用户选的档位：0 跟随系统 / 1 浅色 / 2 深色 */
     public static int mode() {
         return mode;
+    }
+
+    public static int accentIndex() {
+        return accentIdx;
     }
 
     /** 存下来并立刻生效；界面由调用方重建 */
@@ -48,9 +55,21 @@ public class Theme {
                 : systemDark(c);
     }
 
+    public static void setAccent(Context c, int idx) {
+        int clamped = Math.max(0, Math.min(ACCENT_LIGHT.length - 1, idx));
+        accentIdx = clamped;
+        c.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                .edit().putInt(KEY_ACCENT, clamped).apply();
+    }
+
     private static int readMode(Context c) {
         int m = c.getSharedPreferences(PREF, Context.MODE_PRIVATE).getInt(KEY, MODE_SYSTEM);
         return (m == MODE_LIGHT || m == MODE_DARK) ? m : MODE_SYSTEM;
+    }
+
+    private static int readAccent(Context c) {
+        int a = c.getSharedPreferences(PREF, Context.MODE_PRIVATE).getInt(KEY_ACCENT, 0);
+        return (a >= 0 && a < ACCENT_LIGHT.length) ? a : 0;
     }
 
     private static boolean systemDark(Context c) {
@@ -94,7 +113,23 @@ public class Theme {
     }
 
     public static int accent() {
-        return c("#3B6FE0", "#6E9BFF");
+        return accentOf(accentIdx);
+    }
+
+    public static int accentOf(int idx) {
+        int i = Math.max(0, Math.min(ACCENT_LIGHT.length - 1, idx));
+        return c(ACCENT_LIGHT[i], ACCENT_DARK[i]);
+    }
+
+    /** 强调色按钮上的文字色（深色模式下浅高亮底配深字，其余配白字） */
+    public static int accentOn() {
+        if (dark && accentIdx == 4) return 0xFF14161A;
+        return dark ? 0xFF0E1013 : Color.WHITE;
+    }
+
+    /** 强调色的柔和浅底（底栏选中胶囊、选中选项行、今日高亮列） */
+    public static int accentSoft() {
+        return soften(accent(), dark ? 0.18f : 0.11f);
     }
 
     public static int danger() {
@@ -119,20 +154,12 @@ public class Theme {
 
     /**
      * 标签描边的不透明度。App 内和桌面卡片共用这一个值。
-     *
-     * 标签底下那张卡片的底色是会变的（左上角一团课程色柔光，蓝 / 绿 / 橙 / 紫都可能），
-     * 描边如果用实色文字色，灰线压在彩色柔光上就是一道又黑又硬的框。
-     * 压到四成不透明度之后，线还是文字同色，但只是一道很淡的轮廓。
-     *
-     * 桌面卡片那四个 wg_pill_line*.xml 的 stroke 颜色前缀必须和这个值一致：
-     * 0.38 ≈ 0x61，所以浅灰是 #616E767F、深灰 #619AA0A8、红 #61C22F2F、亮红 #61FF8A8A。
+     * 桌面卡片 wg_pill_line*.xml 的 stroke 颜色前缀与本值一致（0.38 ≈ 0x61）。
      */
     public static final float PILL_LINE_ALPHA = 0.38f;
 
     /**
-     * 课程色在深色底上会发闷，提亮一档。
-     * 8 个内置色用固定映射，值和桌面卡片的 wg_card_d*.xml 严格一致；
-     * 导入的自定义色没有对应底图，就按 HSV 自动提亮。
+     * 课程色在深色底上提亮一档。
      */
     public static int course(int base) {
         if (!dark) return base;
