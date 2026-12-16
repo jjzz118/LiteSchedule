@@ -2,6 +2,7 @@ package com.liteschedule.app;
 
 import android.app.Activity;
 import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.os.Build;
 import android.text.InputType;
@@ -11,12 +12,14 @@ import android.widget.DatePicker;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.TimePicker;
 import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -33,6 +36,10 @@ public class ScheduleDialogs {
 
     public interface OnChanged {
         void refresh();
+    }
+
+    public interface OnCompareSelect {
+        void onSelect(Store.ScheduleProfile other);
     }
 
     /* ================= 主题化更新进度抽屉 ================= */
@@ -319,6 +326,259 @@ public class ScheduleDialogs {
                             cb.refresh();
                         }
                     }));
+        }
+        bs.show();
+    }
+
+    /* ================= 轻量考试倒计时管理 ================= */
+
+    public static void showExamManager(final Activity a, final Store s, final OnChanged cb) {
+        long now = System.currentTimeMillis();
+        ArrayList<Store.Exam> upcoming = s.upcomingExams(now);
+        final BottomSheet bs = BottomSheet.create(a, "考试倒计时",
+                upcoming.isEmpty() ? "添加期末或测验日期，考完自动归档隐藏"
+                        : ("近期共有 " + upcoming.size() + " 场考试，点击可删除"), true, true);
+
+        if (s.exams.isEmpty()) {
+            TextView tip = Ui.tv(a, "还没有添加考试安排。\n添加后将在今日页顶部轻巧展示倒计时、考场与座位号，考完自动消失不占空间。",
+                    13f, Theme.text2(), false);
+            tip.setLineSpacing(Ui.dp(4), 1f);
+            tip.setBackground(Ui.bg(Theme.fillSoft(), 14));
+            tip.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(14));
+            bs.body.addView(tip);
+        } else {
+            ArrayList<Store.Exam> ordered = new ArrayList<Store.Exam>(s.exams);
+            for (int i = 0; i < ordered.size(); i++) {
+                for (int j = i + 1; j < ordered.size(); j++) {
+                    if (ordered.get(j).timeMs() < ordered.get(i).timeMs()) {
+                        Store.Exam t = ordered.get(i);
+                        ordered.set(i, ordered.get(j));
+                        ordered.set(j, t);
+                    }
+                }
+            }
+            for (int i = 0; i < ordered.size(); i++) {
+                final Store.Exam ex = ordered.get(i);
+                String cd = ex.countdownText(now);
+                String title = ex.name + (cd.length() > 0 ? ("  ·  " + cd) : "");
+                StringBuilder sub = new StringBuilder();
+                sub.append(ex.dateTime);
+                if (ex.room != null && ex.room.length() > 0) sub.append("  ·  ").append(ex.room);
+                if (ex.seat != null && ex.seat.length() > 0) sub.append("  座位 ").append(ex.seat);
+                sub.append("（点按删除）");
+                boolean active = ex.timeMs() >= now - 2L * 3600L * 1000L;
+                bs.body.addView(BottomSheet.optionRow(a, title, sub.toString(), active,
+                        new View.OnClickListener() {
+                            public void onClick(View v) {
+                                s.removeExam(ex.id);
+                                s.save();
+                                bs.dismiss();
+                                Toast.makeText(a, "已移除考试「" + ex.name + "」", Toast.LENGTH_SHORT).show();
+                                cb.refresh();
+                            }
+                        }));
+            }
+        }
+
+        bs.addButton(a, "关闭", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        bs.addButton(a, "+ 添加考试", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                bs.dismiss();
+                showAddExamDialog(a, s, cb);
+            }
+        });
+        bs.show();
+    }
+
+    private static void showAddExamDialog(final Activity a, final Store s, final OnChanged cb) {
+        final BottomSheet bs = BottomSheet.create(a, "添加考试倒计时",
+                "仅展示在今日页顶部，考完后自动隐藏", false, true);
+
+        final Calendar cal = Calendar.getInstance();
+        cal.add(Calendar.DAY_OF_MONTH, 7);
+        cal.set(Calendar.HOUR_OF_DAY, 9);
+        cal.set(Calendar.MINUTE, 0);
+        final int[] picked = new int[]{
+                cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH),
+                9, 0
+        };
+
+        final EditText etName = makeEditText(a, "", "考试科目（例如：高等数学期末）");
+        bs.body.addView(etName);
+
+        final TextView tvTime = Ui.tv(a, "", 14f, Theme.accent(), true);
+        tvTime.setBackground(Ui.bg(Theme.accentSoft(), 12));
+        tvTime.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
+        final Runnable refreshTime = new Runnable() {
+            public void run() {
+                String dt = String.format(Locale.US, "%04d-%02d-%02d %02d:%02d",
+                        picked[0], picked[1] + 1, picked[2], picked[3], picked[4]);
+                tvTime.setText("考试时间：" + dt + "  （点此修改）");
+            }
+        };
+        refreshTime.run();
+        tvTime.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                new DatePickerDialog(a, new DatePickerDialog.OnDateSetListener() {
+                    public void onDateSet(DatePicker view, int y, int m, int d) {
+                        picked[0] = y;
+                        picked[1] = m;
+                        picked[2] = d;
+                        new TimePickerDialog(a, new TimePickerDialog.OnTimeSetListener() {
+                            public void onTimeSet(TimePicker tp, int hh, int mm) {
+                                picked[3] = hh;
+                                picked[4] = mm;
+                                refreshTime.run();
+                            }
+                        }, picked[3], picked[4], true).show();
+                    }
+                }, picked[0], picked[1], picked[2]).show();
+            }
+        });
+        Fx.press(tvTime);
+        LinearLayout.LayoutParams tlp = Ui.full();
+        tlp.topMargin = Ui.dp(10);
+        bs.body.addView(tvTime, tlp);
+
+        final EditText etRoom = makeEditText(a, "", "考场地点（选填，例如：教三-201）");
+        LinearLayout.LayoutParams rlp = Ui.full();
+        rlp.topMargin = Ui.dp(10);
+        bs.body.addView(etRoom, rlp);
+
+        final EditText etSeat = makeEditText(a, "", "座位号（选填，例如：18 号）");
+        LinearLayout.LayoutParams slp = Ui.full();
+        slp.topMargin = Ui.dp(10);
+        bs.body.addView(etSeat, slp);
+
+        bs.addButton(a, "取消", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        bs.addButton(a, "保存考试", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                String nm = etName.getText().toString().trim();
+                if (nm.length() == 0) {
+                    Toast.makeText(a, "请先填写考试科目", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                String dt = String.format(Locale.US, "%04d-%02d-%02d %02d:%02d",
+                        picked[0], picked[1] + 1, picked[2], picked[3], picked[4]);
+                s.addExam(nm, dt, etRoom.getText().toString(), etSeat.getText().toString());
+                s.save();
+                bs.dismiss();
+                Toast.makeText(a, "已添加考试「" + nm + "」", Toast.LENGTH_SHORT).show();
+                cb.refresh();
+            }
+        });
+        bs.show();
+    }
+
+    /* ================= 双人课表共同空闲对比 ================= */
+
+    public static void showCommonFreeCompare(
+            final Activity a, final Store s, final int week,
+            final Store.ScheduleProfile currentCompare,
+            final OnCompareSelect onCompare, final OnChanged onProfileChanged) {
+        if (s.profiles.isEmpty()) {
+            final BottomSheet bs = BottomSheet.create(a, "双人共同空闲对比",
+                    "需要至少 2 份课表才能寻找两人的共同空闲时段", false, true);
+            TextView tip = Ui.tv(a, "你可以新建一份舍友、同学或对象的课表（手动录入或导入），随后一键找出这周两人都有空的时段，约饭约自习不犯愁。",
+                    13f, Theme.text2(), false);
+            tip.setLineSpacing(Ui.dp(4), 1f);
+            tip.setBackground(Ui.bg(Theme.fillSoft(), 14));
+            tip.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(14));
+            bs.body.addView(tip);
+            bs.addButton(a, "关闭", false, false, new View.OnClickListener() {
+                public void onClick(View v) { bs.dismiss(); }
+            });
+            bs.addButton(a, "+ 新建第二份课表", true, false, new View.OnClickListener() {
+                public void onClick(View v) {
+                    bs.dismiss();
+                    showCreateProfileDialog(a, s, onProfileChanged);
+                }
+            });
+            bs.show();
+            return;
+        }
+        if (s.profiles.size() == 1) {
+            showCommonFreeResult(a, s, s.profiles.get(0), week, currentCompare, onCompare);
+            return;
+        }
+        final BottomSheet bs = BottomSheet.create(a, "选择对比课表",
+                "将与当前「" + s.activeProfileName + "」在第 " + week + " 周叠加计算共同空闲", true, true);
+        for (int i = 0; i < s.profiles.size(); i++) {
+            final Store.ScheduleProfile p = s.profiles.get(i);
+            boolean isOn = currentCompare != null && p.id.equals(currentCompare.id);
+            bs.body.addView(BottomSheet.optionRow(a, p.name,
+                    p.courses.size() + " 门课" + (isOn ? " · 正在周课表高亮对比" : ""),
+                    isOn, new View.OnClickListener() {
+                        public void onClick(View v) {
+                            bs.dismiss();
+                            showCommonFreeResult(a, s, p, week, currentCompare, onCompare);
+                        }
+                    }));
+        }
+        if (currentCompare != null) {
+            bs.addButton(a, "关闭高亮对比", false, true, new View.OnClickListener() {
+                public void onClick(View v) {
+                    bs.dismiss();
+                    if (onCompare != null) onCompare.onSelect(null);
+                }
+            });
+        }
+        bs.show();
+    }
+
+    private static void showCommonFreeResult(
+            final Activity a, final Store s, final Store.ScheduleProfile other,
+            final int week, final Store.ScheduleProfile currentCompare,
+            final OnCompareSelect onCompare) {
+        ArrayList<ScheduleCompare.FreeSlot> slots = ScheduleCompare.findCommonFree(s, other, week);
+        final BottomSheet bs = BottomSheet.create(a,
+                "第 " + week + " 周共同空闲",
+                s.activeProfileName + "  ×  " + other.name + " · 共 " + slots.size() + " 个时段",
+                true, true);
+
+        if (slots.isEmpty()) {
+            TextView tip = Ui.tv(a, "这周两人的课表排得太满啦，暂时没有共同空闲节次。",
+                    13f, Theme.text2(), false);
+            tip.setBackground(Ui.bg(Theme.fillSoft(), 14));
+            tip.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(14));
+            bs.body.addView(tip);
+        } else {
+            int rows = Math.max(s.rows(), Store.maxSectionOf(other.courses));
+            for (int d = 1; d <= 7; d++) {
+                StringBuilder dayBuf = new StringBuilder();
+                boolean fullDay = false;
+                for (int i = 0; i < slots.size(); i++) {
+                    ScheduleCompare.FreeSlot sl = slots.get(i);
+                    if (sl.day != d) continue;
+                    if (sl.from == 1 && sl.to >= rows) {
+                        fullDay = true;
+                        break;
+                    }
+                    if (dayBuf.length() > 0) dayBuf.append(" / ");
+                    dayBuf.append(sl.timeRange(s));
+                }
+                String desc = fullDay ? "全天均有空" : (dayBuf.length() > 0 ? dayBuf.toString() : "无共同空闲");
+                bs.body.addView(BottomSheet.optionRow(a,
+                        Store.DAY_NAME[d - 1], desc, fullDay, null));
+            }
+        }
+
+        final boolean alreadyActive = currentCompare != null && other.id.equals(currentCompare.id);
+        bs.addButton(a, "关闭", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        if (onCompare != null) {
+            bs.addButton(a, alreadyActive ? "取消周课表高亮" : "在周课表高亮显示", true, false,
+                    new View.OnClickListener() {
+                        public void onClick(View v) {
+                            bs.dismiss();
+                            onCompare.onSelect(alreadyActive ? null : other);
+                        }
+                    });
         }
         bs.show();
     }

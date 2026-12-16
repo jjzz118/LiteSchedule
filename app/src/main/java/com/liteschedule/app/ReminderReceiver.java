@@ -25,17 +25,20 @@ public class ReminderReceiver extends BroadcastReceiver {
     private static final String EXTRA_TITLE = "title";
     private static final String EXTRA_BODY = "body";
     private static final String EXTRA_ID = "nid";
+    private static final String EXTRA_TIMEOUT = "timeout_ms";
 
     public static class NextReminder {
         public final long triggerAtMs;
+        public final long classEndMs;
         public final Store.Course course;
         public final String startTime;
         public final String endTime;
         public final int minutesBefore;
 
-        public NextReminder(long triggerAtMs, Store.Course course,
+        public NextReminder(long triggerAtMs, long classEndMs, Store.Course course,
                             String startTime, String endTime, int minutesBefore) {
             this.triggerAtMs = triggerAtMs;
+            this.classEndMs = classEndMs;
             this.course = course;
             this.startTime = startTime;
             this.endTime = endTime;
@@ -65,9 +68,11 @@ public class ReminderReceiver extends BroadcastReceiver {
                 triggerCal.add(Calendar.MINUTE, startMin - leadMin);
                 long triggerAt = triggerCal.getTimeInMillis();
                 if (triggerAt > nowMs + 15_000L) {
+                    Calendar endCal = (Calendar) dayCal.clone();
+                    endCal.add(Calendar.MINUTE, s.endMin(c));
                     int idxA = Math.max(0, Math.min(s.ps.length - 1, c.from - 1));
                     int idxB = Math.max(0, Math.min(s.pe.length - 1, c.to - 1));
-                    return new NextReminder(triggerAt, c, s.ps[idxA], s.pe[idxB], leadMin);
+                    return new NextReminder(triggerAt, endCal.getTimeInMillis(), c, s.ps[idxA], s.pe[idxB], leadMin);
                 }
             }
         }
@@ -90,19 +95,21 @@ public class ReminderReceiver extends BroadcastReceiver {
             AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
             if (am == null) return;
 
-            String title = nr.minutesBefore + " 分钟后上课 · " + nr.course.name;
-            StringBuilder body = new StringBuilder();
-            body.append(Store.periodText(nr.course)).append("  ")
-                    .append(nr.startTime).append("–").append(nr.endTime);
-            if (nr.course.room != null && nr.course.room.length() > 0) {
-                body.append("  ·  ").append(nr.course.room);
-            }
+            // 出发态灵动通知：优先把「教室」放在最显眼位置，锁屏一眼看清
+            String roomPart = (nr.course.room != null && nr.course.room.trim().length() > 0)
+                    ? (nr.course.room.trim() + " · ") : "";
+            String title = nr.minutesBefore + " 分钟后 · " + roomPart + nr.course.name;
+            String body = Store.periodText(nr.course) + "  " + nr.startTime + "–" + nr.endTime
+                    + (nr.course.teacher != null && nr.course.teacher.trim().length() > 0
+                    ? ("  ·  " + nr.course.teacher.trim()) : "");
+            long timeoutMs = Math.max(15L * 60_000L, nr.classEndMs - nr.triggerAtMs);
 
             Intent intent = new Intent(c, ReminderReceiver.class);
             intent.setAction(ACTION_REMIND);
             intent.putExtra(EXTRA_TITLE, title);
-            intent.putExtra(EXTRA_BODY, body.toString());
+            intent.putExtra(EXTRA_BODY, body);
             intent.putExtra(EXTRA_ID, (int) ((nr.triggerAtMs / 60000L) & 0x7FFFFFFF));
+            intent.putExtra(EXTRA_TIMEOUT, timeoutMs);
 
             PendingIntent pi = PendingIntent.getBroadcast(c, 2, intent,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -145,8 +152,9 @@ public class ReminderReceiver extends BroadcastReceiver {
                 String title = intent.getStringExtra(EXTRA_TITLE);
                 String body = intent.getStringExtra(EXTRA_BODY);
                 int nid = intent.getIntExtra(EXTRA_ID, 1001);
+                long timeoutMs = intent.getLongExtra(EXTRA_TIMEOUT, 60L * 60_000L);
                 if (title != null && title.length() > 0) {
-                    showNotification(c, nid, title, body == null ? "" : body);
+                    showNotification(c, nid, title, body == null ? "" : body, timeoutMs);
                 }
             }
             schedule(c, s);
@@ -154,14 +162,15 @@ public class ReminderReceiver extends BroadcastReceiver {
         }
     }
 
-    private static void showNotification(Context c, int nid, String title, String body) {
+    private static void showNotification(Context c, int nid, String title, String body, long timeoutMs) {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
 
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(
-                    CHANNEL_ID, "课前提醒", NotificationManager.IMPORTANCE_HIGH);
-            ch.setDescription("在上课前推送课程名称、节次与教室提醒");
+                    CHANNEL_ID, "课前灵动提醒", NotificationManager.IMPORTANCE_HIGH);
+            ch.setDescription("课前在锁屏与通知栏常驻展示教室与节次，下课自动消失");
+            ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(ch);
         }
 
@@ -176,8 +185,14 @@ public class ReminderReceiver extends BroadcastReceiver {
         nb.setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(body)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setAutoCancel(true)
                 .setContentIntent(pi);
+        if (Build.VERSION.SDK_INT >= 26 && timeoutMs > 0L) {
+            nb.setTimeoutAfter(timeoutMs);
+        }
         if (Build.VERSION.SDK_INT < 26) {
             nb.setPriority(Notification.PRIORITY_HIGH);
         }

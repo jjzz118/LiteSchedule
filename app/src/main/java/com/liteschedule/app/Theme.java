@@ -86,30 +86,30 @@ public class Theme {
         return Color.parseColor(dark ? darkHex : light);
     }
 
-    /* ---------- 基础几档 ---------- */
+    /* ---------- 基础几档（暖纸浅色 #F7F6F2 / 深石墨暗色 #0D0F12） ---------- */
 
     public static int bg() {
-        return c("#F5F6F8", "#0E1013");
+        return c("#F7F6F2", "#0D0F12");
     }
 
     public static int card() {
-        return dark ? Color.parseColor("#1A1D22") : Color.WHITE;
+        return dark ? Color.parseColor("#171A20") : Color.WHITE;
     }
 
     public static int text() {
-        return c("#14161A", "#F2F4F7");
+        return c("#1A1C1E", "#F2F4F7");
     }
 
     public static int text2() {
-        return c("#6B7280", "#9AA0A8");
+        return c("#686B70", "#9AA0A8");
     }
 
     public static int text3() {
-        return c("#9AA0A8", "#78808A");
+        return c("#96989C", "#767D87");
     }
 
     public static int line() {
-        return c("#E8EAEE", "#252A31");
+        return c("#EAE8E1", "#242830");
     }
 
     public static int accent() {
@@ -138,12 +138,12 @@ public class Theme {
 
     /** 输入框 / 小按钮的底 */
     public static int fillSoft() {
-        return c("#F5F6F8", "#22262D");
+        return c("#F0EFEA", "#21252C");
     }
 
     /** 分段条、分隔色块这种更浅一档的底 */
     public static int fill() {
-        return c("#F2F4F7", "#252A31");
+        return c("#ECEAE4", "#252A32");
     }
 
     /** 某个颜色按比例变透明：课程色浅底（时间块、胶囊）统一走这里 */
@@ -159,18 +159,30 @@ public class Theme {
     public static final float PILL_LINE_ALPHA = 0.38f;
 
     /**
-     * 课程色在深色底上提亮一档。
+     * 课程色映射：浅色走柔和耐看的低饱和莫兰迪色调，深色提亮一档保持通透对比。
      */
     public static int course(int base) {
-        if (!dark) return base;
+        if (!dark) {
+            switch (base) {
+                case 0xFF3B6FE0: return 0xFF4A6FA5; // 莫兰迪雾霾蓝
+                case 0xFFE07B39: return 0xFFC77D52; // 暖陶土橙
+                case 0xFF2E9E6B: return 0xFF4C8E71; // 鼠尾草绿
+                case 0xFF9A5BD1: return 0xFF8869AD; // 烟灰紫
+                case 0xFFD9484B: return 0xFFC25E60; // 干玫瑰红
+                case 0xFF2088B8: return 0xFF4587A3; // 静谧湖青
+                case 0xFFC79A22: return 0xFFB59242; // 暖麦金
+                case 0xFF6B7A8C: return 0xFF6E7A85; // 暖岩灰
+                default: return base;
+            }
+        }
         switch (base) {
-            case 0xFF3B6FE0: return 0xFF6E9BFF;
-            case 0xFFE07B39: return 0xFFFFA46B;
-            case 0xFF2E9E6B: return 0xFF52C48F;
-            case 0xFF9A5BD1: return 0xFFBC8AE8;
-            case 0xFFD9484B: return 0xFFFF7B7E;
-            case 0xFF2088B8: return 0xFF4FB6DE;
-            case 0xFFC79A22: return 0xFFE8C158;
+            case 0xFF3B6FE0: return 0xFF7CA4F0;
+            case 0xFFE07B39: return 0xFFF2A679;
+            case 0xFF2E9E6B: return 0xFF66C79B;
+            case 0xFF9A5BD1: return 0xFFBA94E6;
+            case 0xFFD9484B: return 0xFFF28588;
+            case 0xFF2088B8: return 0xFF68BBE0;
+            case 0xFFC79A22: return 0xFFE5C46E;
             case 0xFF6B7A8C: return 0xFF9AA8B8;
             default:
                 float[] hsv = new float[3];

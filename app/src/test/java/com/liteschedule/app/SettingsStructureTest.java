@@ -38,6 +38,7 @@ public class SettingsStructureTest {
 
         String[] requiredEntries = {
                 "切换课表", "管理课程", "第 1 周周一", "学期总周数", "作息方案", "调休 / 停课", "课前提醒",
+                "考试倒计时", "双人共同空闲",
                 "从教务系统导入", "立即更新课表", "每次打开自动更新", "手动数据接口",
                 "深浅色", "课表字号", "显示非本周课程", "桌面卡片风格", "添加到桌面",
                 "导出 / 导入数据", "导出为系统日历（.ics）", "防截屏 / 隐藏最近任务预览",
@@ -47,10 +48,15 @@ public class SettingsStructureTest {
             assertTrue("Missing required settings entry: " + entry, src.contains(entry));
         }
 
+        assertTrue("2-tab floating dock should have 2 slots",
+                src.contains("new ImageView[2]") && src.contains("ic_settings"));
+
         assertTrue("Theme and Store should share the same preferences file",
                 readSrc("Theme.java").contains("\"kcb\"") && readSrc("Store.java").contains("\"kcb\""));
 
         Path resDrawable = resolveMainDir().resolve("res/drawable");
+        assertTrue("Missing settings gear icon ic_settings.xml",
+                Files.exists(resDrawable.resolve("ic_settings.xml")));
         for (int i = 0; i < 8; i++) {
             assertTrue("Missing dark widget card drawable wg_card_d" + i + ".xml",
                     Files.exists(resDrawable.resolve("wg_card_d" + i + ".xml")));

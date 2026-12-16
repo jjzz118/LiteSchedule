@@ -4,6 +4,7 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -47,6 +48,7 @@ public class WeekView extends View {
 
     private final Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+    private final Paint dashPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rc = new RectF();
 
     private float leftW, headH, rowH, cellW;
@@ -59,11 +61,17 @@ public class WeekView extends View {
     private float maxOffX = 0f, maxOffY = 0f;
     private float downX, downY, lastX, lastY;
     private boolean dragging = false;
+    /** 未横向放大时的跟手翻周状态 */
+    private boolean swipingWeek = false;
     private long lastTapAt = 0L;
     private float lastTapX, lastTapY;
     private final float slop;
 
     private int cText, cText2, cText3, cLine, cAccent, cBg;
+    /** 本周今日当前分钟数，用于给正在进行的课程块加光晕高亮 */
+    private int liveNowMin = -1;
+    /** 双人课表共同空闲高亮层 */
+    private ArrayList<ScheduleCompare.FreeSlot> compareSlots = null;
 
     /** 点按瞬间高光反馈：1 = 课程块高光，2 = 空白格 + 预览框 */
     private int flashMode = 0;
@@ -74,11 +82,15 @@ public class WeekView extends View {
     public WeekView(Context c) {
         super(c);
         cText = Theme.c("#2A2F36", "#E6E9EE");
-        cText2 = Theme.c("#9AA0A8", "#8A9099");
-        cText3 = Theme.c("#C2C7CE", "#6E747C");
-        cLine = Theme.c("#F2F4F7", "#262B33");
+        cText2 = Theme.c("#8F959E", "#8A9099");
+        cText3 = Theme.c("#B8B2A6", "#6E747C");
+        cLine = Theme.c("#E7E4DC", "#262B33");
         cAccent = Theme.accent();
         cBg = Theme.bg();   // 与窗口背景同色：拖动时盖住漏过来的内容
+        dashPaint.setStyle(Paint.Style.STROKE);
+        dashPaint.setColor(cLine);
+        dashPaint.setStrokeWidth(Math.max(1f, Ui.density * 0.6f));
+        dashPaint.setPathEffect(new DashPathEffect(new float[]{Ui.dp(3.5f), Ui.dp(4.5f)}, 0f));
         slop = ViewConfiguration.get(c).getScaledTouchSlop();
         scaleDetector = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override
@@ -121,6 +133,12 @@ public class WeekView extends View {
 
     public void setOnEmptySlotClick(OnEmptySlotClick l) {
         this.emptyListener = l;
+    }
+
+    /** 设置双人课表共同空闲高亮区间（传 null 关闭） */
+    public void setCompareFreeSlots(ArrayList<ScheduleCompare.FreeSlot> slots) {
+        this.compareSlots = slots;
+        invalidate();
     }
 
     public void bind(Store s, int week, OnCourseClick l) {
@@ -224,16 +242,26 @@ public class WeekView extends View {
         c.translate(-offX, -offY);
 
         if (todayDow >= 1) {
-            fp.setColor(Theme.soften(cAccent, Theme.dark() ? 0.12f : 0.055f));
+            java.util.Calendar calNow = java.util.Calendar.getInstance();
+            liveNowMin = calNow.get(java.util.Calendar.HOUR_OF_DAY) * 60
+                    + calNow.get(java.util.Calendar.MINUTE);
+            fp.setColor(Theme.soften(cAccent, Theme.dark() ? 0.10f : 0.05f));
             float x0 = leftW + (todayDow - 1) * cellW;
             c.drawRect(x0, headH, x0 + cellW, headH + rowH * rows, fp);
+        } else {
+            liveNowMin = -1;
         }
 
-        fp.setColor(cLine);
-        fp.setStrokeWidth(Math.max(1f, Ui.density * 0.5f));
+        // 无框呼吸感：极淡虚线参考线替代生硬实线网格
+        dashPaint.setColor(cLine);
         for (int i = 0; i <= rows; i++) {
             float y = headH + i * rowH;
-            c.drawLine(0, y, leftW + cellW * 7f, y, fp);
+            c.drawLine(leftW, y, leftW + cellW * 7f, y, dashPaint);
+        }
+
+        // 双人共同空闲高亮底块
+        if (compareSlots != null && !compareSlots.isEmpty()) {
+            drawCompareSlots(c);
         }
 
         for (int d = 1; d <= 7; d++) {
@@ -376,24 +404,36 @@ public class WeekView extends View {
         if (y1 <= y0) return;
 
         int col = Theme.course(Color.parseColor(co.color));
-        float radius = Ui.dp(8);
+        boolean isLive = (day == todayDow && liveNowMin >= 0
+                && liveNowMin >= S.startMin(co) && liveNowMin < S.endMin(co));
+        float radius = Ui.dp(9);
+
+        // 正在上的课：外圈柔和光晕 + 更鲜明的实色描边，一眼聚焦
+        if (isLive) {
+            rc.set(x0 - Ui.dp(1.2f), y0 - Ui.dp(1.2f), x1 + Ui.dp(1.2f), y1 + Ui.dp(1.2f));
+            fp.setStyle(Paint.Style.FILL);
+            fp.setColor(Theme.soften(col, Theme.dark() ? 0.24f : 0.15f));
+            c.drawRoundRect(rc, radius + Ui.dp(1.5f), radius + Ui.dp(1.5f), fp);
+        }
+
         rc.set(x0, y0, x1, y1);
         // 深色底上同样的透明度更看不清，块面稍微补一点
         fp.setStyle(Paint.Style.FILL);
-        fp.setColor(Color.argb(Theme.dark() ? 46 : 30,
+        int fillAlpha = isLive ? (Theme.dark() ? 76 : 48) : (Theme.dark() ? 46 : 30);
+        fp.setColor(Color.argb(fillAlpha,
                 Color.red(col), Color.green(col), Color.blue(col)));
         c.drawRoundRect(rc, radius, radius, fp);
 
-        // 极淡同色描边，增加卡片层次感
+        // 极淡同色描边，正在上的课加粗强调
         fp.setStyle(Paint.Style.STROKE);
-        fp.setStrokeWidth(Math.max(1f, Ui.density * 0.75f));
-        fp.setColor(Color.argb(Theme.dark() ? 88 : 54,
+        fp.setStrokeWidth(isLive ? Ui.dp(1.6f) : Math.max(1f, Ui.density * 0.75f));
+        fp.setColor(Color.argb(isLive ? (Theme.dark() ? 225 : 200) : (Theme.dark() ? 88 : 56),
                 Color.red(col), Color.green(col), Color.blue(col)));
         c.drawRoundRect(rc, radius, radius, fp);
         fp.setStyle(Paint.Style.FILL);
 
         // 左侧圆角高光色条
-        rc.set(x0 + Ui.dp(0.5f), y0 + Ui.dp(4), x0 + Ui.dp(3.2f), y1 - Ui.dp(4));
+        rc.set(x0 + Ui.dp(0.8f), y0 + Ui.dp(4), x0 + Ui.dp(3.4f), y1 - Ui.dp(4));
         fp.setColor(col);
         c.drawRoundRect(rc, Ui.dp(2), Ui.dp(2), fp);
 
@@ -528,18 +568,36 @@ public class WeekView extends View {
         }
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                animate().cancel();
                 downX = lastX = e.getX();
                 downY = lastY = e.getY();
                 dragging = false;
+                swipingWeek = false;
                 didScale = false;
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (didScale) return true;
-                if (!dragging
-                        && (Math.abs(e.getX() - downX) > slop || Math.abs(e.getY() - downY) > slop)) {
+                float rawDx = e.getX() - downX;
+                float rawDy = e.getY() - downY;
+                if (!dragging && (Math.abs(rawDx) > slop || Math.abs(rawDy) > slop)) {
                     dragging = true;
                     lastX = e.getX();
                     lastY = e.getY();
+                    if (swipeListener != null && maxOffX <= 2f
+                            && Math.abs(rawDx) > Math.abs(rawDy) * 1.15f) {
+                        swipingWeek = true;
+                    }
+                    return true;
+                }
+                if (swipingWeek) {
+                    boolean atEdge = (rawDx > 0f && week <= 1) || (rawDx < 0f && week >= S.totalWeeks);
+                    float tx = atEdge ? (rawDx * 0.22f) : (rawDx * 0.65f);
+                    float maxDrag = Math.max(Ui.dp(96), getWidth() * 0.36f);
+                    if (tx > maxDrag) tx = maxDrag;
+                    if (tx < -maxDrag) tx = -maxDrag;
+                    setTranslationX(tx);
+                    float fade = Math.min(0.28f, Math.abs(tx) / Math.max(1f, getWidth() * 0.85f));
+                    setAlpha(1f - fade);
                     return true;
                 }
                 if (dragging && (maxOffX > 1f || maxOffY > 1f)) {
@@ -556,22 +614,30 @@ public class WeekView extends View {
                     didScale = false;
                     return true;
                 }
-                if (dragging) {
+                if (swipingWeek) {
                     float dx = e.getX() - downX;
-                    float dy = e.getY() - downY;
-                    float minSwipe = Ui.dp(52);
-                    if (swipeListener != null && maxOffX <= 2f
-                            && Math.abs(dx) >= minSwipe
-                            && Math.abs(dx) > Math.abs(dy) * 1.35f) {
+                    float minSwipe = Ui.dp(56);
+                    boolean canPrev = dx > minSwipe && week > 1;
+                    boolean canNext = dx < -minSwipe && week < S.totalWeeks;
+                    swipingWeek = false;
+                    dragging = false;
+                    if (swipeListener != null && (canPrev || canNext)) {
                         Fx.haptic(this);
-                        swipeListener.onSwipe(dx < 0 ? 1 : -1);
+                        swipeListener.onSwipe(canNext ? 1 : -1);
+                    } else {
+                        springBack();
                     }
+                    return true;
+                }
+                if (dragging) {
                     dragging = false;
                 } else {
                     onTap(e.getX(), e.getY());
                 }
                 return true;
             case MotionEvent.ACTION_CANCEL:
+                if (swipingWeek) springBack();
+                swipingWeek = false;
                 dragging = false;
                 didScale = false;
                 return true;
@@ -679,6 +745,53 @@ public class WeekView extends View {
             float cy = flashRect.centerY() - (fm.ascent + fm.descent) / 2f;
             c.drawText("+", flashRect.centerX(), cy, tp);
             tp.setTypeface(Typeface.DEFAULT);
+        }
+    }
+
+    private void springBack() {
+        animate().cancel();
+        animate().translationX(0f).alpha(1f)
+                .setDuration(220L)
+                .setInterpolator(Fx.EASE)
+                .withLayer()
+                .start();
+    }
+
+    /** 双人课表共同空闲高亮块（浅青绿柔光卡片 + 轻描边） */
+    private void drawCompareSlots(Canvas c) {
+        int fill = Theme.c("#1C1D8F6E", "#283DD6A8");
+        int stroke = Theme.c("#6B1D8F6E", "#753DD6A8");
+        int textCol = Theme.c("#167358", "#6BE0BE");
+        for (int i = 0; i < compareSlots.size(); i++) {
+            ScheduleCompare.FreeSlot slot = compareSlots.get(i);
+            if (slot.day < 1 || slot.day > 7) continue;
+            float x0 = leftW + (slot.day - 1) * cellW + Ui.dp(2);
+            float x1 = leftW + slot.day * cellW - Ui.dp(2);
+            float y0 = headH + (slot.from - 1) * rowH + Ui.dp(2);
+            float y1 = headH + slot.to * rowH - Ui.dp(2);
+            if (y1 <= y0) continue;
+
+            rc.set(x0, y0, x1, y1);
+            fp.setStyle(Paint.Style.FILL);
+            fp.setColor(fill);
+            c.drawRoundRect(rc, Ui.dp(8), Ui.dp(8), fp);
+
+            fp.setStyle(Paint.Style.STROKE);
+            fp.setStrokeWidth(Math.max(1f, Ui.density * 0.9f));
+            fp.setColor(stroke);
+            c.drawRoundRect(rc, Ui.dp(8), Ui.dp(8), fp);
+            fp.setStyle(Paint.Style.FILL);
+
+            if (y1 - y0 >= Ui.dp(26)) {
+                tp.setTextAlign(Paint.Align.CENTER);
+                tp.setTypeface(Typeface.DEFAULT_BOLD);
+                tp.setColor(textCol);
+                tp.setTextSize(sp(8.2f * cs));
+                Paint.FontMetrics fm = tp.getFontMetrics();
+                float cy = (y0 + y1) / 2f - (fm.ascent + fm.descent) / 2f;
+                c.drawText("空闲", (x0 + x1) / 2f, cy, tp);
+                tp.setTypeface(Typeface.DEFAULT);
+            }
         }
     }
 

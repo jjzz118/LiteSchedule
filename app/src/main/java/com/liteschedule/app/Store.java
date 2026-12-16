@@ -287,6 +287,43 @@ public class Store {
         public LinkedHashMap<String, String> dayOverrides = new LinkedHashMap<String, String>();
     }
 
+    /** 轻量考试倒计时条目（考完自动归档隐藏，不打扰日常课表） */
+    public static class Exam {
+        public String id = "";
+        public String name = "";
+        public String dateTime = "";   // "yyyy-MM-dd HH:mm"
+        public String room = "";
+        public String seat = "";
+
+        public long timeMs() {
+            try {
+                if (dateTime == null || dateTime.trim().length() < 10) return 0L;
+                String s = dateTime.trim();
+                String fmtStr = s.length() >= 16 ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd";
+                return new SimpleDateFormat(fmtStr, Locale.US).parse(s).getTime();
+            } catch (Exception e) {
+                return 0L;
+            }
+        }
+
+        public String countdownText(long nowMs) {
+            long t = timeMs();
+            if (t <= 0L) return "";
+            long diffMin = (t - nowMs) / 60000L;
+            if (diffMin < 0L) return "已结束";
+            if (diffMin < 60L) return Math.max(1L, diffMin) + " 分钟后";
+            long diffHours = diffMin / 60L;
+            if (diffHours < 24L) return diffHours + " 小时后";
+            long days = (t - startOfDay(new Date(nowMs)).getTimeInMillis()) / 86400000L;
+            if (days == 1L) return "明天";
+            if (days == 2L) return "后天";
+            return days + " 天后";
+        }
+    }
+
+    /** 考试倒计时列表 */
+    public ArrayList<Exam> exams = new ArrayList<Exam>();
+
     private final Context ctx;
     private final boolean skipSecrets;
     /** 敏感字段的加密存储键（会话 Cookie / 学号，都不进明文 JSON） */
@@ -940,6 +977,51 @@ public class Store {
         return false;
     }
 
+    /* ---------------- 考试倒计时 ---------------- */
+
+    /** 返回尚未结束（开始后 2 小时内仍显示）的考试，按时间由近到远排序 */
+    public ArrayList<Exam> upcomingExams(long nowMs) {
+        ArrayList<Exam> out = new ArrayList<Exam>();
+        long cutoff = nowMs - 2L * 3600L * 1000L;
+        for (int i = 0; i < exams.size(); i++) {
+            Exam ex = exams.get(i);
+            if (ex.timeMs() >= cutoff) out.add(ex);
+        }
+        for (int i = 0; i < out.size(); i++) {
+            for (int j = i + 1; j < out.size(); j++) {
+                if (out.get(j).timeMs() < out.get(i).timeMs()) {
+                    Exam t = out.get(i);
+                    out.set(i, out.get(j));
+                    out.set(j, t);
+                }
+            }
+        }
+        return out;
+    }
+
+    private static int examSeq = 0;
+
+    public void addExam(String name, String dateTime, String room, String seat) {
+        Exam ex = new Exam();
+        ex.id = "ex" + System.currentTimeMillis() + "_" + (++examSeq);
+        ex.name = name == null ? "" : name.trim();
+        ex.dateTime = dateTime == null ? "" : dateTime.trim();
+        ex.room = room == null ? "" : room.trim();
+        ex.seat = seat == null ? "" : seat.trim();
+        exams.add(ex);
+    }
+
+    public boolean removeExam(String id) {
+        if (id == null) return false;
+        for (int i = 0; i < exams.size(); i++) {
+            if (id.equals(exams.get(i).id)) {
+                exams.remove(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
     public Course byId(String id) {
         for (int i = 0; i < courses.size(); i++) {
             if (courses.get(i).id.equals(id)) return courses.get(i);
@@ -1103,6 +1185,7 @@ public class Store {
             o.put("activeProfileName", activeProfileName);
             o.put("dayOverrides", overridesToJson(dayOverrides));
             o.put("profiles", profilesToJson(profiles));
+            o.put("exams", examsToJson(exams));
             o.put("courses", coursesToJson(courses));
             sp().edit().putString("data", o.toString()).apply();
         } catch (Exception e) {
@@ -1222,6 +1305,38 @@ public class Store {
         return out;
     }
 
+    private static JSONArray examsToJson(ArrayList<Exam> list) throws Exception {
+        JSONArray arr = new JSONArray();
+        for (int i = 0; i < list.size(); i++) {
+            Exam ex = list.get(i);
+            JSONObject j = new JSONObject();
+            j.put("id", ex.id);
+            j.put("name", ex.name);
+            j.put("dateTime", ex.dateTime);
+            j.put("room", ex.room);
+            j.put("seat", ex.seat);
+            arr.put(j);
+        }
+        return arr;
+    }
+
+    private static ArrayList<Exam> examsFromJson(JSONArray arr) {
+        ArrayList<Exam> out = new ArrayList<Exam>();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject j = arr.optJSONObject(i);
+            if (j == null) continue;
+            Exam ex = new Exam();
+            ex.id = j.optString("id", "ex" + i);
+            ex.name = j.optString("name", "");
+            ex.dateTime = j.optString("dateTime", "");
+            ex.room = j.optString("room", "");
+            ex.seat = j.optString("seat", "");
+            if (ex.name.length() > 0 && ex.dateTime.length() >= 10) out.add(ex);
+        }
+        return out;
+    }
+
     public void load() {
         if (ctx == null) return;     // 桌面单测里没有 Context，只取默认字段
         String raw = sp().getString("data", null);
@@ -1309,6 +1424,7 @@ public class Store {
             if (activeProfileName.length() == 0) activeProfileName = "我的课表";
             dayOverrides = overridesFromJson(o.optJSONObject("dayOverrides"));
             profiles = profilesFromJson(o.optJSONArray("profiles"));
+            exams = examsFromJson(o.optJSONArray("exams"));
             JSONArray a1 = o.optJSONArray("ps");
             if (a1 != null && a1.length() == ps.length) {
                 for (int i = 0; i < a1.length(); i++) ps[i] = a1.getString(i);

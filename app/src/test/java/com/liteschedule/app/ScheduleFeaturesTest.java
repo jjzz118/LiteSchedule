@@ -106,5 +106,73 @@ public class ScheduleFeaturesTest {
         expected.set(2026, Calendar.SEPTEMBER, 7, 8, 15, 0);
         expected.set(Calendar.MILLISECOND, 0);
         assertEquals(expected.getTimeInMillis(), nr.triggerAtMs);
+        // 1-2 节连堂，第 2 节 10:05 结束
+        Calendar expectedEnd = Calendar.getInstance();
+        expectedEnd.set(2026, Calendar.SEPTEMBER, 7, 10, 5, 0);
+        expectedEnd.set(Calendar.MILLISECOND, 0);
+        assertEquals(expectedEnd.getTimeInMillis(), nr.classEndMs);
+    }
+
+    @Test
+    public void scheduleCompare_findsCommonFreeSlotsRespectingBothSchedules() {
+        Store s = createMemoryStore();
+        // Create a second profile with a course on Monday 5-6
+        Store.ScheduleProfile other = new Store.ScheduleProfile();
+        other.id = "p_friend";
+        other.name = "舍友课表";
+        Store.Course c = new Store.Course();
+        c.id = "f1";
+        c.name = "选修课";
+        c.day = 1;
+        c.from = 5;
+        c.to = 6;
+        c.weeks = new int[]{1};
+        other.courses.add(c);
+
+        // On Monday week 1: active has 1-2 & 3-4; other has 5-6 -> common free on Monday should be 7-10
+        ArrayList<ScheduleCompare.FreeSlot> slots = ScheduleCompare.findCommonFree(s, other, 1);
+        ArrayList<ScheduleCompare.FreeSlot> mon = new ArrayList<ScheduleCompare.FreeSlot>();
+        for (int i = 0; i < slots.size(); i++) {
+            if (slots.get(i).day == 1) mon.add(slots.get(i));
+        }
+        assertEquals(1, mon.size());
+        assertEquals(7, mon.get(0).from);
+        assertEquals(10, mon.get(0).to);
+        assertTrue(mon.get(0).timeRange(s).contains("第 7-10 节"));
+
+        // Saturday has no courses in either schedule -> full day 1-10
+        ArrayList<ScheduleCompare.FreeSlot> sat = new ArrayList<ScheduleCompare.FreeSlot>();
+        for (int i = 0; i < slots.size(); i++) {
+            if (slots.get(i).day == 6) sat.add(slots.get(i));
+        }
+        assertEquals(1, sat.size());
+        assertEquals(1, sat.get(0).from);
+        assertEquals(10, sat.get(0).to);
+    }
+
+    @Test
+    public void examModel_sortsUpcomingAndAutoArchivesFinished() {
+        Store s = createMemoryStore();
+        Calendar base = Calendar.getInstance();
+        base.set(2026, Calendar.JUNE, 10, 12, 0, 0);
+        base.set(Calendar.MILLISECOND, 0);
+        long now = base.getTimeInMillis();
+
+        // Past exam (> 2h ago) -> should be auto-archived from upcomingExams
+        s.addExam("已考科目", "2026-06-10 08:00", "教一-101", "1");
+        // Later exam (5 days later)
+        s.addExam("大学物理", "2026-06-15 14:00", "理科楼-210", "22");
+        // Closer exam (tomorrow morning)
+        s.addExam("高等数学", "2026-06-11 09:00", "教三-201", "08");
+
+        ArrayList<Store.Exam> upcoming = s.upcomingExams(now);
+        assertEquals(2, upcoming.size());
+        assertEquals("高等数学", upcoming.get(0).name);
+        assertEquals("大学物理", upcoming.get(1).name);
+        assertEquals("21 小时后", upcoming.get(0).countdownText(now));
+        assertEquals("5 天后", upcoming.get(1).countdownText(now));
+
+        assertTrue(s.removeExam(upcoming.get(0).id));
+        assertEquals(1, s.upcomingExams(now).size());
     }
 }
