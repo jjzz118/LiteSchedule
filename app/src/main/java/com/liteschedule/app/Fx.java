@@ -4,6 +4,7 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -519,6 +520,92 @@ public class Fx {
             }
         });
         a.start();
+    }
+
+    /** 轻触觉震动反馈（切换 Tab、选择日期、开关与选项点按） */
+    public static void haptic(View v) {
+        if (v == null) return;
+        try {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK,
+                    HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 图标/按钮轻弹性回弹：0.86 → 1.07 → 1.0 */
+    public static void bounce(final View v) {
+        if (v == null) return;
+        v.animate().cancel();
+        v.setScaleX(0.86f);
+        v.setScaleY(0.86f);
+        v.animate().scaleX(1.07f).scaleY(1.07f)
+                .setDuration(110L)
+                .setInterpolator(EASE)
+                .withLayer()
+                .withEndAction(new Runnable() {
+                    public void run() {
+                        v.animate().scaleX(1f).scaleY(1f)
+                                .setDuration(140L)
+                                .setInterpolator(EASE)
+                                .withLayer()
+                                .start();
+                    }
+                })
+                .start();
+    }
+
+    /** 卡片错峰轻浮入场：轻微上移 10dp + 淡入 */
+    public static void stagger(final View v, final long delayMs) {
+        if (v == null) return;
+        v.setAlpha(0f);
+        v.setTranslationY(Ui.dp(10));
+        afterLayout(v, delayMs, new Runnable() {
+            public void run() {
+                v.animate().alpha(1f).translationY(0f)
+                        .setDuration(220L)
+                        .setInterpolator(EASE)
+                        .withLayer()
+                        .start();
+            }
+        }, null);
+        safety(v, delayMs + 480L);
+    }
+
+    /** 正在上课红点外圈的扩散呼吸波纹 */
+    public static ValueAnimator pulseRing(final View ring) {
+        ring.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        ValueAnimator a = ValueAnimator.ofFloat(0f, 1f);
+        a.setDuration(1700L);
+        a.setRepeatCount(ValueAnimator.INFINITE);
+        a.setInterpolator(EASE);
+        a.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            public void onAnimationUpdate(ValueAnimator an) {
+                float p = (Float) an.getAnimatedValue();
+                float s = 1f + p * 1.15f;
+                ring.setScaleX(s);
+                ring.setScaleY(s);
+                ring.setAlpha((1f - p) * 0.55f);
+            }
+        });
+        a.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator an) {
+                ring.setScaleX(1f);
+                ring.setScaleY(1f);
+                ring.setAlpha(0f);
+                ring.setLayerType(View.LAYER_TYPE_NONE, null);
+            }
+
+            @Override
+            public void onAnimationCancel(Animator an) {
+                ring.setScaleX(1f);
+                ring.setScaleY(1f);
+                ring.setAlpha(0f);
+                ring.setLayerType(View.LAYER_TYPE_NONE, null);
+            }
+        });
+        a.start();
+        return a;
     }
 
     /**

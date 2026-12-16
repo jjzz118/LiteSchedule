@@ -1,5 +1,6 @@
 package com.liteschedule.app;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -63,6 +64,12 @@ public class WeekView extends View {
     private final float slop;
 
     private int cText, cText2, cText3, cLine, cAccent, cBg;
+
+    /** 点按瞬间高光反馈：1 = 课程块高光，2 = 空白格 + 预览框 */
+    private int flashMode = 0;
+    private final RectF flashRect = new RectF();
+    private float flashAlpha = 0f;
+    private ValueAnimator flashAnim;
 
     public WeekView(Context c) {
         super(c);
@@ -240,6 +247,11 @@ public class WeekView extends View {
         // 本周今日列的实时当前时刻线
         if (todayDow >= 1) {
             drawNowLine(c, rows);
+        }
+
+        // 点按反馈高光 / 空白格「+」预览框
+        if (flashMode != 0 && flashAlpha > 0.01f) {
+            drawTapFlash(c);
         }
         c.restore();
 
@@ -551,6 +563,7 @@ public class WeekView extends View {
                     if (swipeListener != null && maxOffX <= 2f
                             && Math.abs(dx) >= minSwipe
                             && Math.abs(dx) > Math.abs(dy) * 1.35f) {
+                        Fx.haptic(this);
                         swipeListener.onSwipe(dx < 0 ? 1 : -1);
                     }
                     dragging = false;
@@ -578,6 +591,7 @@ public class WeekView extends View {
             // 双击：放大过的格子回到一屏铺满
             lastTapAt = 0L;
             if (S.weekRowScale != 100 || S.weekColScale != 100) {
+                Fx.haptic(this);
                 S.weekRowScale = 100;
                 S.weekColScale = 100;
                 offX = 0f;
@@ -601,13 +615,70 @@ public class WeekView extends View {
         for (int i = 0; i < list.size(); i++) {
             Store.Course co = list.get(i);
             if (row >= co.from && row <= co.to) {
+                Fx.haptic(this);
+                triggerFlash(1,
+                        leftW + (day - 1) * cellW + Ui.dp(1.5f),
+                        headH + (co.from - 1) * rowH + Ui.dp(2),
+                        leftW + day * cellW - Ui.dp(1.5f),
+                        headH + co.to * rowH - Ui.dp(2));
                 listener.onClick(co);
                 return;
             }
         }
         int rows = S.rows();
         if (emptyListener != null && row >= 1 && row <= rows) {
+            Fx.haptic(this);
+            triggerFlash(2,
+                    leftW + (day - 1) * cellW + Ui.dp(2),
+                    headH + (row - 1) * rowH + Ui.dp(2),
+                    leftW + day * cellW - Ui.dp(2),
+                    headH + row * rowH - Ui.dp(2));
             emptyListener.onEmpty(day, row);
+        }
+    }
+
+    private void triggerFlash(int mode, float l, float t, float r, float b) {
+        if (flashAnim != null) flashAnim.cancel();
+        flashMode = mode;
+        flashRect.set(l, t, r, b);
+        flashAlpha = 1f;
+        flashAnim = ValueAnimator.ofFloat(1f, 0f);
+        flashAnim.setDuration(240L);
+        flashAnim.setInterpolator(Fx.EASE);
+        flashAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            public void onAnimationUpdate(ValueAnimator an) {
+                flashAlpha = (Float) an.getAnimatedValue();
+                if (flashAlpha <= 0.01f) flashMode = 0;
+                invalidate();
+            }
+        });
+        flashAnim.start();
+    }
+
+    private void drawTapFlash(Canvas c) {
+        float rad = Ui.dp(8);
+        if (flashMode == 1) {
+            fp.setStyle(Paint.Style.FILL);
+            fp.setColor(Theme.soften(cAccent, (Theme.dark() ? 0.28f : 0.18f) * flashAlpha));
+            c.drawRoundRect(flashRect, rad, rad, fp);
+        } else if (flashMode == 2) {
+            fp.setStyle(Paint.Style.FILL);
+            fp.setColor(Theme.soften(cAccent, (Theme.dark() ? 0.20f : 0.12f) * flashAlpha));
+            c.drawRoundRect(flashRect, rad, rad, fp);
+            fp.setStyle(Paint.Style.STROKE);
+            fp.setStrokeWidth(Math.max(1.5f, Ui.dp(1.2f)));
+            fp.setColor(Theme.soften(cAccent, 0.7f * flashAlpha));
+            c.drawRoundRect(flashRect, rad, rad, fp);
+            fp.setStyle(Paint.Style.FILL);
+            // 居中柔和「+」号
+            tp.setTextAlign(Paint.Align.CENTER);
+            tp.setTypeface(Typeface.DEFAULT_BOLD);
+            tp.setTextSize(sp(14f));
+            tp.setColor(Theme.soften(cAccent, 0.85f * flashAlpha));
+            Paint.FontMetrics fm = tp.getFontMetrics();
+            float cy = flashRect.centerY() - (fm.ascent + fm.descent) / 2f;
+            c.drawText("+", flashRect.centerX(), cy, tp);
+            tp.setTypeface(Typeface.DEFAULT);
         }
     }
 

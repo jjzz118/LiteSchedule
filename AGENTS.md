@@ -13,7 +13,7 @@ Engineering guidelines and repository conventions for **LiteSchedule** (轻课�
 
 ## Key Modules
 
-- `com.liteschedule.app.MainActivity`: Today view, Week grid, 5-page Settings architecture, and update dialogs. Keep setting sub-page structure consistent with `SettingsStructureTest`.
+- `com.liteschedule.app.MainActivity`: Edge-to-Edge shell with sliding floating pill dock, Today view (7-day strip + vertical timeline + interactive Hero card), Week grid, and streamlined single-page 4-section Settings (verified by `SettingsStructureTest`).
 - `Store`, `SecureStore`, `Privacy`: Local JSON schedule storage (`SharedPreferences "kcb"`), multi-schedule profiles, holiday/day-swap overrides (`dayOverrides`), `Store.forWidget(ctx)` fast read-only mode (skips Keystore decryption for widgets/reminders), Keystore AES-256/GCM credential storage (`"kcb_secure"`), sensitive field redaction, and WebView trace cleanup.
 - `WeekView`, `Widget`, `WidgetProvider`: Canvas week schedule (with swipe-to-change-week and pinch-to-zoom) and AppWidget rendering. Do not use `RemoteViews.setInt(id, "setGravity", ...)` on `TextView` (breaks widget loading on certain ROMs).
 - `BottomSheet`, `ScheduleDialogs`, `IcsExporter`, `ReminderReceiver`, `NetDiagnostics`, `PrivacyDialogs`: Zero-dependency native bottom sheet, modular dialogs (themed download progress, multi-schedule manager, holiday swaps, pre-class reminder picker), RFC 5545 `.ics` export, and zero-background AlarmManager pre-class notifications.
