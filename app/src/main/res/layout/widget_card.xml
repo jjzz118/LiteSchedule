@@ -27,21 +27,45 @@
         android:paddingTop="10dp"
         android:paddingBottom="10dp">
 
-        <TextView
-            android:id="@+id/w_pill"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:id="@+id/w_head"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:paddingLeft="12dp"
-            android:paddingRight="12dp"
-            android:paddingTop="5dp"
-            android:paddingBottom="5dp"
-            android:maxLines="1"
-            android:ellipsize="end"
-            android:textSize="11sp"
-            android:textStyle="bold"
-            android:textColor="#6E767F"
-            android:includeFontPadding="false"
-            android:text="今天没课" />
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/w_pill"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingLeft="11dp"
+                android:paddingRight="11dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:textColor="#6E767F"
+                android:includeFontPadding="false"
+                android:text="今天没课" />
+
+            <TextView
+                android:id="@+id/w_corner"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:paddingLeft="8dp"
+                android:gravity="end|center_vertical"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:textSize="10.5sp"
+                android:textColor="#8C939D"
+                android:includeFontPadding="false"
+                android:text="" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/w_title"
@@ -50,6 +74,7 @@
             android:layout_marginTop="7dp"
             android:maxLines="1"
             android:ellipsize="end"
+            android:fontFeatureSettings="tnum"
             android:textSize="22sp"
             android:textStyle="bold"
             android:textColor="#14161A"
@@ -61,7 +86,7 @@
             android:id="@+id/w_prog"
             style="@android:style/Widget.ProgressBar.Horizontal"
             android:layout_width="match_parent"
-            android:layout_height="4dp"
+            android:layout_height="5dp"
             android:layout_marginTop="8dp"
             android:max="100"
             android:progress="0"
@@ -83,6 +108,7 @@
             android:layout_marginTop="7dp"
             android:maxLines="1"
             android:ellipsize="end"
+            android:fontFeatureSettings="tnum"
             android:textSize="12.5sp"
             android:textColor="#6B7280"
             android:includeFontPadding="false"

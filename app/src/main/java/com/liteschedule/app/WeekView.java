@@ -31,6 +31,13 @@ public class WeekView extends View {
         void onSwipe(int delta);
     }
 
+    /** 实时 1:1 双缓冲跟手拖拽翻周回调（类似 ViewPager，无重建卡顿） */
+    public interface OnWeekDrag {
+        void onDragStart();
+        void onDrag(float dx);
+        void onRelease(int delta, float dx);
+    }
+
     public interface OnEmptySlotClick {
         /** day: 1..7, period: 1..rows */
         void onEmpty(int day, int period);
@@ -41,7 +48,14 @@ public class WeekView extends View {
     private int todayDow = 0;
     private OnCourseClick listener;
     private OnWeekSwipe swipeListener;
+    private OnWeekDrag dragListener;
     private OnEmptySlotClick emptyListener;
+    /** 预缓存当前周 7 天的课程与日期文字，避免 onDraw() 每帧重复解析日期分配对象 */
+    @SuppressWarnings("unchecked")
+    private final ArrayList<Store.Course>[] cachedDays = new ArrayList[7];
+    private final String[] cachedDateMd = new String[7];
+    private int cachedWeek = -1;
+    private final java.util.Calendar nowCal = java.util.Calendar.getInstance();
     private final ScaleGestureDetector scaleDetector;
     private boolean didScale = false;
     private float scaleRowAcc = 100f, scaleColAcc = 100f;
@@ -134,6 +148,10 @@ public class WeekView extends View {
         this.swipeListener = l;
     }
 
+    public void setOnWeekDrag(OnWeekDrag l) {
+        this.dragListener = l;
+    }
+
     public void setOnEmptySlotClick(OnEmptySlotClick l) {
         this.emptyListener = l;
     }
@@ -148,16 +166,26 @@ public class WeekView extends View {
         this.S = s;
         this.week = week;
         this.listener = l;
-        int today = S.weekOf(new java.util.Date());
-        this.todayDow = (today == week) ? Store.dayIndex(new java.util.Date()) : 0;
+        rebuildCache();
         invalidate();
     }
 
     public void setWeek(int w) {
         week = w;
-        int today = S.weekOf(new java.util.Date());
-        todayDow = (today == w) ? Store.dayIndex(new java.util.Date()) : 0;
+        rebuildCache();
         invalidate();
+    }
+
+    private void rebuildCache() {
+        if (S == null) return;
+        java.util.Date now = new java.util.Date();
+        int today = S.weekOf(now);
+        todayDow = (today == week) ? Store.dayIndex(now) : 0;
+        for (int d = 1; d <= 7; d++) {
+            cachedDays[d - 1] = S.coursesOn(d, week);
+            cachedDateMd[d - 1] = Store.mdText(S.dateOf(week, d));
+        }
+        cachedWeek = week;
     }
 
     /** 回到一屏铺满 */
@@ -170,6 +198,7 @@ public class WeekView extends View {
     @Override
     protected void onDraw(Canvas c) {
         if (S == null) return;
+        if (cachedWeek != week) rebuildCache();
         float w = getWidth(), h = getHeight();
         ts = clampScale(S.weekTimeSize);
         cs = clampScale(S.weekCourseSize);
@@ -229,7 +258,7 @@ public class WeekView extends View {
             float cx = leftW + (d - 1) * cellW + cellW / 2f;
             drawFit(c, Store.DAY_NAME[d - 1], cx, dayBase, headMaxW, daySize,
                     isToday ? cAccent : cText2, isToday);
-            drawFit(c, Store.mdText(S.dateOf(week, d)), cx, mdBase, headMaxW, mdSize,
+            drawFit(c, cachedDateMd[d - 1], cx, mdBase, headMaxW, mdSize,
                     isToday ? cAccent : cText3, false);
         }
         tp.setTypeface(Typeface.DEFAULT);
@@ -245,9 +274,9 @@ public class WeekView extends View {
         c.translate(-offX, -offY);
 
         if (todayDow >= 1) {
-            java.util.Calendar calNow = java.util.Calendar.getInstance();
-            liveNowMin = calNow.get(java.util.Calendar.HOUR_OF_DAY) * 60
-                    + calNow.get(java.util.Calendar.MINUTE);
+            nowCal.setTimeInMillis(System.currentTimeMillis());
+            liveNowMin = nowCal.get(java.util.Calendar.HOUR_OF_DAY) * 60
+                    + nowCal.get(java.util.Calendar.MINUTE);
             fp.setColor(Theme.soften(cAccent, Theme.dark() ? 0.10f : 0.05f));
             float x0 = leftW + (todayDow - 1) * cellW;
             c.drawRect(x0, headH, x0 + cellW, headH + rowH * rows, fp);
@@ -268,7 +297,8 @@ public class WeekView extends View {
         }
 
         for (int d = 1; d <= 7; d++) {
-            ArrayList<Store.Course> active = S.coursesOn(d, week);
+            ArrayList<Store.Course> active = cachedDays[d - 1];
+            if (active == null) continue;
             if (S.showGhostCourses) {
                 drawGhostDay(c, active, d);
             }
@@ -588,21 +618,24 @@ public class WeekView extends View {
                     dragging = true;
                     lastX = e.getX();
                     lastY = e.getY();
-                    if (swipeListener != null && maxOffX <= 2f
+                    if ((dragListener != null || swipeListener != null) && maxOffX <= 2f
                             && Math.abs(rawDx) > Math.abs(rawDy) * 1.05f) {
                         swipingWeek = true;
+                        if (dragListener != null) dragListener.onDragStart();
                     }
                     return true;
                 }
                 if (swipingWeek) {
-                    boolean atEdge = (rawDx > 0f && week <= 1) || (rawDx < 0f && week >= S.totalWeeks);
-                    float tx = atEdge ? (rawDx * 0.22f) : (rawDx * 0.82f);
-                    float maxDrag = Math.max(Ui.dp(120), getWidth() * 0.45f);
-                    if (tx > maxDrag) tx = maxDrag;
-                    if (tx < -maxDrag) tx = -maxDrag;
-                    setTranslationX(tx);
-                    float fade = Math.min(0.20f, Math.abs(tx) / Math.max(1f, getWidth()));
-                    setAlpha(1f - fade);
+                    if (dragListener != null) {
+                        dragListener.onDrag(rawDx);
+                    } else {
+                        boolean atEdge = (rawDx > 0f && week <= 1) || (rawDx < 0f && week >= S.totalWeeks);
+                        float tx = atEdge ? (rawDx * 0.22f) : (rawDx * 0.82f);
+                        float maxDrag = Math.max(Ui.dp(120), getWidth() * 0.45f);
+                        if (tx > maxDrag) tx = maxDrag;
+                        if (tx < -maxDrag) tx = -maxDrag;
+                        setTranslationX(tx);
+                    }
                     return true;
                 }
                 if (dragging && (maxOffX > 1f || maxOffY > 1f)) {
@@ -623,32 +656,37 @@ public class WeekView extends View {
                     float dx = e.getRawX() - downRawX;
                     long dt = Math.max(1L, System.currentTimeMillis() - downAt);
                     float vx = Math.abs(dx) / dt; // px / ms
-                    boolean triggered = Math.abs(dx) >= Ui.dp(44)
-                            || (Math.abs(dx) >= Ui.dp(22) && vx >= 0.40f);
+                    float halfTrigger = Math.min(Ui.dp(72), getWidth() * 0.22f);
+                    boolean triggered = Math.abs(dx) >= halfTrigger
+                            || (Math.abs(dx) >= Ui.dp(20) && vx >= 0.35f);
                     boolean canPrev = triggered && dx > 0f && week > 1;
                     boolean canNext = triggered && dx < 0f && week < S.totalWeeks;
+                    int delta = canNext ? 1 : (canPrev ? -1 : 0);
                     swipingWeek = false;
                     dragging = false;
-                    if (swipeListener != null && (canPrev || canNext)) {
-                        Fx.haptic(this);
-                        swipeListener.onSwipe(canNext ? 1 : -1);
+                    if (delta != 0) Fx.haptic(this);
+                    if (dragListener != null) {
+                        dragListener.onRelease(delta, dx);
+                    } else if (swipeListener != null && delta != 0) {
+                        swipeListener.onSwipe(delta);
                     } else {
                         springBack();
                     }
                     return true;
                 }
                 if (dragging) {
-                    // 兜底：如果用户横向轻甩但未进 swipingWeek，依然支持翻周
                     float dx = e.getRawX() - downRawX;
                     float dy = e.getRawY() - downRawY;
-                    if (swipeListener != null && maxOffX <= 2f
+                    if ((dragListener != null || swipeListener != null) && maxOffX <= 2f
                             && Math.abs(dx) >= Ui.dp(44)
                             && Math.abs(dx) > Math.abs(dy) * 1.2f) {
                         boolean canPrev = dx > 0f && week > 1;
                         boolean canNext = dx < 0f && week < S.totalWeeks;
-                        if (canPrev || canNext) {
+                        int delta = canNext ? 1 : (canPrev ? -1 : 0);
+                        if (delta != 0) {
                             Fx.haptic(this);
-                            swipeListener.onSwipe(canNext ? 1 : -1);
+                            if (dragListener != null) dragListener.onRelease(delta, dx);
+                            else swipeListener.onSwipe(delta);
                         }
                     }
                     dragging = false;
@@ -657,7 +695,10 @@ public class WeekView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_CANCEL:
-                if (swipingWeek) springBack();
+                if (swipingWeek) {
+                    if (dragListener != null) dragListener.onRelease(0, e.getRawX() - downRawX);
+                    else springBack();
+                }
                 swipingWeek = false;
                 dragging = false;
                 didScale = false;
@@ -862,8 +903,8 @@ public class WeekView extends View {
     /** 在本周今日列画出当前实时时刻红线与左侧圆点 */
     private void drawNowLine(Canvas c, int rows) {
         if (S.ps == null || S.pe == null || S.ps.length == 0 || S.pe.length == 0) return;
-        java.util.Calendar cal = java.util.Calendar.getInstance();
-        int nowMin = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE);
+        int nowMin = liveNowMin;
+        if (nowMin < 0) return;
         int maxIdx = Math.min(rows, Math.min(S.ps.length, S.pe.length));
         if (maxIdx <= 0) return;
 

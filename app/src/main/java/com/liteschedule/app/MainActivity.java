@@ -92,6 +92,11 @@ public class MainActivity extends Activity {
     private int tab = 0;
     /** 进入设置页之前停留的主 Tab（0 = 今日，1 = 周课表） */
     private int lastMainTab = 0;
+    /** 周课表原地双缓冲翻周器（避免每次翻周重建整页造成卡顿） */
+    private interface WeekSwitcher {
+        void go(int targetWeek);
+    }
+    private WeekSwitcher weekSwitcher = null;
     /** 周课表双人共同空闲高亮的目标课表（null = 未开启） */
     private Store.ScheduleProfile compareProfile = null;
     /** 设置页上一次的滚动位置：切主题/改档位重建时还原，不跳回顶部 */
@@ -637,7 +642,10 @@ public class MainActivity extends Activity {
         hDate.setOnClickListener(null);
 
         gridSwapDir = (t == 1) ? weekSlideDir : 0;
-        if (t != 1) lastGrid = null;
+        if (t != 1) {
+            lastGrid = null;
+            weekSwitcher = null;
+        }
         weekSlideDir = 0;
         if (gridSwapDir != 0 && lastGrid != null && lastGrid.getParent() != null) {
             ((ViewGroup) lastGrid.getParent()).removeView(lastGrid);
@@ -1451,7 +1459,7 @@ public class MainActivity extends Activity {
     /* ================= 周课表 ================= */
 
     private View buildWeek() {
-        int cur = S.weekOf(new Date());
+        final int cur = S.weekOf(new Date());
         hWeek.setText("周课表 · " + S.activeProfileName + " ▾");
         hWeek.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -1474,18 +1482,12 @@ public class MainActivity extends Activity {
         LinearLayout col = Ui.col(this);
         col.setPadding(Ui.dp(16), Ui.dp(2), Ui.dp(16), Ui.dp(88));
 
-        // 翻周条用 FrameLayout：「第 N 周」按整条栏的水平中线**绝对居中**，
-        // 左右两侧的按钮只是浮在它上面。用 LinearLayout + weight 的话，
-        // 中间那块的可用宽度是「总宽 − 左34 − 右(44+34)」，中心本身就偏左 22dp，
-        // 「本周」在不在都居中不到正中间。
         FrameLayout bar = new FrameLayout(this);
         bar.setBackground(Ui.bg(cCard, 14));
         bar.setElevation(Ui.dp(1));
         bar.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(10), Ui.dp(8));
 
-        // 中间标签铺满整行：文字居中，空白处也能点开周次网格。
-        // 它先加、按钮后加，所以按钮盖在上面、点击优先。
-        TextView lbl = Ui.tv(this, "第 " + viewWeek + " 周  ▾", 14f, cText, true);
+        final TextView lbl = Ui.tv(this, "第 " + viewWeek + " 周  ▾", 14f, cText, true);
         lbl.setGravity(Gravity.CENTER);
         lbl.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { pickWeek(); }
@@ -1498,7 +1500,10 @@ public class MainActivity extends Activity {
         TextView prev = navBtn("‹", false);
         prev.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                if (viewWeek > 1) { viewWeek--; weekSlideDir = -1; showTab(1); }
+                if (viewWeek > 1 && weekSwitcher != null) {
+                    Fx.haptic(v);
+                    weekSwitcher.go(viewWeek - 1);
+                }
             }
         });
         Fx.press(prev);
@@ -1507,34 +1512,34 @@ public class MainActivity extends Activity {
         bar.addView(prev, plp);
 
         // 「本周」不在当前周时只是 INVISIBLE，位置恒定，不会让中间那行字动。
-        FrameLayout backWrap = new FrameLayout(this);
+        final FrameLayout backWrap = new FrameLayout(this);
         TextView back = Ui.tv(this, "本周", 12.5f, cAccent, true);
         back.setGravity(Gravity.CENTER);
         backWrap.addView(back, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        if (viewWeek == cur) {
-            backWrap.setVisibility(View.INVISIBLE);
-        } else {
-            backWrap.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    // 跳回本周：从哪边滑取决于原来在本周的哪一侧
-                    weekSlideDir = S.weekOf(new Date()) > viewWeek ? 1 : -1;
-                    viewWeek = S.weekOf(new Date());
-                    showTab(1);
+        backWrap.setVisibility(viewWeek == cur ? View.INVISIBLE : View.VISIBLE);
+        backWrap.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                int target = Math.max(1, Math.min(S.totalWeeks, S.weekOf(new Date())));
+                if (target != viewWeek && weekSwitcher != null) {
+                    Fx.haptic(v);
+                    weekSwitcher.go(target);
                 }
-            });
-            Fx.press(backWrap);
-        }
+            }
+        });
+        Fx.press(backWrap);
 
         TextView nxt = navBtn("›", false);
         nxt.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                if (viewWeek < S.totalWeeks) { viewWeek++; weekSlideDir = 1; showTab(1); }
+                if (viewWeek < S.totalWeeks && weekSwitcher != null) {
+                    Fx.haptic(v);
+                    weekSwitcher.go(viewWeek + 1);
+                }
             }
         });
         Fx.press(nxt);
 
-        // 「本周」和「›」拼成一组贴右边，整组宽度变化也只在右边缘，不影响中间
         LinearLayout rightGroup = Ui.row(this);
         rightGroup.addView(backWrap, Ui.lp(Ui.dp(44), Ui.dp(34)));
         rightGroup.addView(nxt, Ui.lp(Ui.dp(34), Ui.dp(34)));
@@ -1559,6 +1564,7 @@ public class MainActivity extends Activity {
         }
         ArrayList<ScheduleCompare.FreeSlot> compareSlots = compareProfile != null
                 ? ScheduleCompare.findCommonFree(S, compareProfile, viewWeek) : null;
+        final TextView[] compareTvRef = new TextView[1];
         if (compareProfile != null) {
             LinearLayout cb = Ui.rowFull(this);
             cb.setBackground(Ui.bg(Theme.c("#E8F5EF", "#142E26"), 12, 1,
@@ -1568,6 +1574,7 @@ public class MainActivity extends Activity {
             TextView cbt = Ui.tv(this,
                     "共同空闲对比 · " + compareProfile.name + "（本周 " + slotCnt + " 段）",
                     12f, Theme.c("#167358", "#6BE0BE"), true);
+            compareTvRef[0] = cbt;
             cb.addView(cbt, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             TextView cbx = Ui.tv(this, "退出", 11.5f, Theme.c("#167358", "#6BE0BE"), true);
             cbx.setBackground(Ui.bg(Theme.c("#22167358", "#336BE0BE"), 8));
@@ -1585,54 +1592,228 @@ public class MainActivity extends Activity {
             col.addView(cb, cblp);
         }
 
-        // 课表网格单独放在一个 FrameLayout 里：翻周时头部和翻周条原地不动，
-        // 只有这个容器里的新旧网格做短距离交叉（滑 14% 屏宽 + 淡入淡出）。
-        final WeekView wv = new WeekView(this);
-        wv.bind(S, viewWeek, new WeekView.OnCourseClick() {
-            public void onClick(Store.Course c) { courseDetail(c); }
-        });
-        if (compareSlots != null) wv.setCompareFreeSlots(compareSlots);
-        wv.setOnWeekSwipe(new WeekView.OnWeekSwipe() {
-            public void onSwipe(int delta) {
-                int target = viewWeek + delta;
-                if (target >= 1 && target <= S.totalWeeks) {
-                    viewWeek = target;
-                    weekSlideDir = delta;
-                    showTab(1);
-                }
-            }
-        });
-        wv.setOnEmptySlotClick(new WeekView.OnEmptySlotClick() {
-            public void onEmpty(int day, int period) {
-                editCourseAt(day, period);
-            }
-        });
+        // 双缓冲原地翻周容器：2 张 WeekView 常驻复用，拖拽时 1:1 同步拉出相邻周，松手硬件层滑到位，
+        // 全程不销毁、不重建页面，彻底消除翻周卡顿。
         final FrameLayout grid = new FrameLayout(this);
         LinearLayout.LayoutParams glp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         glp.topMargin = Ui.dp(10);
         col.addView(grid, glp);
 
-        final View oldGrid = gridOld;
-        gridOld = null;
-        final int dir = gridSwapDir;
-        gridSwapDir = 0;
-        lastGrid = wv;
-        if (oldGrid != null && dir != 0) {
-            grid.addView(oldGrid, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            grid.addView(wv, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            float w = Math.max(getResources().getDisplayMetrics().widthPixels * 0.25f,
-                    Math.abs(oldGrid.getTranslationX()) + Ui.dp(64));
-            Fx.swap(oldGrid, wv, dir, w, 240L, new Runnable() {
-                public void run() {
-                    if (oldGrid.getParent() == grid) grid.removeView(oldGrid);
+        final WeekView[] pair = new WeekView[]{ new WeekView(this), new WeekView(this) };
+        final int[] curIdx = new int[]{0};
+        final int[] bufWeek = new int[]{-1};
+        final int[] animSerial = new int[]{0};
+        final boolean[] settling = new boolean[]{false};
+        final int[] pendingTarget = new int[]{-1};
+
+        final Runnable updateChrome = new Runnable() {
+            public void run() {
+                int nowCur = S.weekOf(new Date());
+                String dt = viewWeek == nowCur ? ("第 " + viewWeek + " 周 · 本周") : ("第 " + viewWeek + " 周");
+                Fx.swapText(hDate, dt);
+                Fx.swapText(lbl, "第 " + viewWeek + " 周  ▾");
+                backWrap.setVisibility(viewWeek == nowCur ? View.INVISIBLE : View.VISIBLE);
+                if (compareProfile != null && compareTvRef[0] != null) {
+                    int cnt = ScheduleCompare.findCommonFree(S, compareProfile, viewWeek).size();
+                    compareTvRef[0].setText("共同空闲对比 · " + compareProfile.name + "（本周 " + cnt + " 段）");
                 }
-            });
-        } else {
-            grid.addView(wv, new FrameLayout.LayoutParams(
+            }
+        };
+
+        final Runnable finishPendingSettle = new Runnable() {
+            public void run() {
+                if (!settling[0]) return;
+                animSerial[0]++;
+                pair[0].animate().cancel();
+                pair[1].animate().cancel();
+                if (pendingTarget[0] > 0) {
+                    curIdx[0] = 1 - curIdx[0];
+                }
+                WeekView act = pair[curIdx[0]];
+                WeekView buf = pair[1 - curIdx[0]];
+                act.setTranslationX(0f);
+                act.setAlpha(1f);
+                act.setVisibility(View.VISIBLE);
+                act.setLayerType(View.LAYER_TYPE_NONE, null);
+                buf.setVisibility(View.INVISIBLE);
+                buf.setTranslationX(0f);
+                buf.setAlpha(1f);
+                buf.setLayerType(View.LAYER_TYPE_NONE, null);
+                bufWeek[0] = -1;
+                settling[0] = false;
+                pendingTarget[0] = -1;
+            }
+        };
+
+        final WeekView.OnCourseClick courseClick = new WeekView.OnCourseClick() {
+            public void onClick(Store.Course c) { courseDetail(c); }
+        };
+        final WeekView.OnEmptySlotClick emptyClick = new WeekView.OnEmptySlotClick() {
+            public void onEmpty(int day, int period) { editCourseAt(day, period); }
+        };
+        final WeekView.OnWeekDrag dragCb = new WeekView.OnWeekDrag() {
+            public void onDragStart() {
+                finishPendingSettle.run();
+                pair[curIdx[0]].setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            }
+
+            public void onDrag(float dx) {
+                WeekView act = pair[curIdx[0]];
+                WeekView buf = pair[1 - curIdx[0]];
+                float w = grid.getWidth() > 0 ? grid.getWidth()
+                        : getResources().getDisplayMetrics().widthPixels;
+                int dir = dx < 0f ? 1 : -1;
+                int target = viewWeek + dir;
+                boolean valid = target >= 1 && target <= S.totalWeeks;
+                if (!valid) {
+                    act.setTranslationX(dx * 0.22f);
+                    buf.setVisibility(View.INVISIBLE);
+                    return;
+                }
+                float tx = Math.max(-w, Math.min(w, dx));
+                if (bufWeek[0] != target) {
+                    buf.setLayerType(View.LAYER_TYPE_NONE, null);
+                    buf.setWeek(target);
+                    buf.setCompareFreeSlots(compareProfile != null
+                            ? ScheduleCompare.findCommonFree(S, compareProfile, target) : null);
+                    buf.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                    bufWeek[0] = target;
+                }
+                if (buf.getVisibility() != View.VISIBLE) buf.setVisibility(View.VISIBLE);
+                act.setTranslationX(tx);
+                buf.setTranslationX(dir > 0 ? (tx + w) : (tx - w));
+            }
+
+            public void onRelease(int delta, float dx) {
+                final WeekView act = pair[curIdx[0]];
+                final WeekView buf = pair[1 - curIdx[0]];
+                float w = grid.getWidth() > 0 ? grid.getWidth()
+                        : getResources().getDisplayMetrics().widthPixels;
+                final int mySerial = ++animSerial[0];
+                int target = viewWeek + delta;
+                if (delta != 0 && target >= 1 && target <= S.totalWeeks) {
+                    if (bufWeek[0] != target) {
+                        buf.setLayerType(View.LAYER_TYPE_NONE, null);
+                        buf.setWeek(target);
+                        buf.setCompareFreeSlots(compareProfile != null
+                                ? ScheduleCompare.findCommonFree(S, compareProfile, target) : null);
+                        buf.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                        bufWeek[0] = target;
+                        float startBuf = delta > 0 ? (act.getTranslationX() + w) : (act.getTranslationX() - w);
+                        buf.setTranslationX(startBuf);
+                    }
+                    buf.setVisibility(View.VISIBLE);
+                    viewWeek = target;
+                    pendingTarget[0] = target;
+                    settling[0] = true;
+                    updateChrome.run();
+                    float remain = Math.abs(buf.getTranslationX());
+                    long dur = Math.max(120L, Math.min(220L, Math.round(220f * (remain / Math.max(1f, w)))));
+                    act.animate().cancel();
+                    buf.animate().cancel();
+                    act.animate().translationX(delta > 0 ? -w : w)
+                            .setDuration(dur).setInterpolator(Fx.EASE).start();
+                    buf.animate().translationX(0f)
+                            .setDuration(dur).setInterpolator(Fx.EASE)
+                            .withEndAction(new Runnable() {
+                                public void run() {
+                                    if (mySerial != animSerial[0]) return;
+                                    curIdx[0] = 1 - curIdx[0];
+                                    act.setVisibility(View.INVISIBLE);
+                                    act.setTranslationX(0f);
+                                    act.setLayerType(View.LAYER_TYPE_NONE, null);
+                                    buf.setLayerType(View.LAYER_TYPE_NONE, null);
+                                    bufWeek[0] = -1;
+                                    settling[0] = false;
+                                    pendingTarget[0] = -1;
+                                    lastGrid = buf;
+                                }
+                            }).start();
+                } else {
+                    settling[0] = true;
+                    pendingTarget[0] = -1;
+                    act.animate().cancel();
+                    buf.animate().cancel();
+                    long dur = 185L;
+                    if (buf.getVisibility() == View.VISIBLE) {
+                        float bufEnd = act.getTranslationX() < 0f ? w : -w;
+                        buf.animate().translationX(bufEnd)
+                                .setDuration(dur).setInterpolator(Fx.EASE).start();
+                    }
+                    act.animate().translationX(0f)
+                            .setDuration(dur).setInterpolator(Fx.EASE)
+                            .withEndAction(new Runnable() {
+                                public void run() {
+                                    if (mySerial != animSerial[0]) return;
+                                    buf.setVisibility(View.INVISIBLE);
+                                    buf.setTranslationX(0f);
+                                    act.setLayerType(View.LAYER_TYPE_NONE, null);
+                                    buf.setLayerType(View.LAYER_TYPE_NONE, null);
+                                    bufWeek[0] = -1;
+                                    settling[0] = false;
+                                }
+                            }).start();
+                }
+            }
+        };
+
+        for (int i = 0; i < 2; i++) {
+            pair[i].bind(S, viewWeek, courseClick);
+            if (compareSlots != null) pair[i].setCompareFreeSlots(compareSlots);
+            pair[i].setOnEmptySlotClick(emptyClick);
+            pair[i].setOnWeekDrag(dragCb);
+            grid.addView(pair[i], new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
+        pair[1].setVisibility(View.INVISIBLE);
+        lastGrid = pair[0];
+        gridOld = null;
+        gridSwapDir = 0;
+
+        weekSwitcher = new WeekSwitcher() {
+            public void go(int target) {
+                finishPendingSettle.run();
+                if (target < 1 || target > S.totalWeeks || target == viewWeek) return;
+                int dir = target > viewWeek ? 1 : -1;
+                final WeekView act = pair[curIdx[0]];
+                final WeekView buf = pair[1 - curIdx[0]];
+                float w = grid.getWidth() > 0 ? grid.getWidth()
+                        : getResources().getDisplayMetrics().widthPixels;
+                final int mySerial = ++animSerial[0];
+                act.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                buf.setLayerType(View.LAYER_TYPE_NONE, null);
+                buf.setWeek(target);
+                buf.setCompareFreeSlots(compareProfile != null
+                        ? ScheduleCompare.findCommonFree(S, compareProfile, target) : null);
+                buf.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                buf.setTranslationX(dir > 0 ? w : -w);
+                buf.setVisibility(View.VISIBLE);
+                viewWeek = target;
+                pendingTarget[0] = target;
+                settling[0] = true;
+                updateChrome.run();
+                act.animate().cancel();
+                buf.animate().cancel();
+                act.animate().translationX(dir > 0 ? -w : w)
+                        .setDuration(220L).setInterpolator(Fx.EASE).start();
+                buf.animate().translationX(0f)
+                        .setDuration(220L).setInterpolator(Fx.EASE)
+                        .withEndAction(new Runnable() {
+                            public void run() {
+                                if (mySerial != animSerial[0]) return;
+                                curIdx[0] = 1 - curIdx[0];
+                                act.setVisibility(View.INVISIBLE);
+                                act.setTranslationX(0f);
+                                act.setLayerType(View.LAYER_TYPE_NONE, null);
+                                buf.setLayerType(View.LAYER_TYPE_NONE, null);
+                                bufWeek[0] = -1;
+                                settling[0] = false;
+                                pendingTarget[0] = -1;
+                                lastGrid = buf;
+                            }
+                        }).start();
+            }
+        };
 
         return col;
     }
@@ -1665,9 +1846,13 @@ public class MainActivity extends Activity {
             lp.setMargins(Ui.dp(3), Ui.dp(3), Ui.dp(3), Ui.dp(3));
             t.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
-                    viewWeek = wk;
                     bs.dismiss();
-                    showTab(1);
+                    if (weekSwitcher != null) {
+                        weekSwitcher.go(wk);
+                    } else {
+                        viewWeek = wk;
+                        showTab(1);
+                    }
                 }
             });
             Fx.press(t);
@@ -1684,9 +1869,14 @@ public class MainActivity extends Activity {
         }
         bs.addButton(this, "回到本周", false, false, new View.OnClickListener() {
             public void onClick(View v) {
-                viewWeek = Math.max(1, Math.min(total, cur));
+                int target = Math.max(1, Math.min(total, cur));
                 bs.dismiss();
-                showTab(1);
+                if (weekSwitcher != null) {
+                    weekSwitcher.go(target);
+                } else {
+                    viewWeek = target;
+                    showTab(1);
+                }
             }
         });
         bs.show();

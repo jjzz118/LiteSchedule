@@ -175,4 +175,47 @@ public class ScheduleFeaturesTest {
         assertTrue(s.removeExam(upcoming.get(0).id));
         assertEquals(1, s.upcomingExams(now).size());
     }
+
+    @Test
+    public void widgetState_supportsRushFreeLiveAndCornerBadge() {
+        Store s = createMemoryStore();
+        // Monday 2026-09-07: 高等数学 08:30-10:05 (教三-201), 大学英语 10:25-12:00 (外语楼-105)
+        Calendar c = Calendar.getInstance();
+        c.set(Calendar.MILLISECOND, 0);
+
+        // 07:30 -> 60 min before class -> FREE mode, nextChange hits 08:00 (start - 30)
+        c.set(2026, Calendar.SEPTEMBER, 7, 7, 30, 0);
+        Widget.State freeSt = Widget.state(s, c.getTimeInMillis());
+        assertEquals(Widget.State.MOOD_FREE, freeSt.mood);
+        assertTrue(freeSt.pill.contains("空闲"));
+        assertEquals("高等数学", freeSt.title);
+        assertTrue(freeSt.corner.contains("第 1 周") && freeSt.corner.contains("剩 2 节"));
+        long nextCh = Widget.nextChange(s, c.getTimeInMillis());
+        Calendar expectRushAt = Calendar.getInstance();
+        expectRushAt.set(2026, Calendar.SEPTEMBER, 7, 8, 0, 0);
+        expectRushAt.set(Calendar.MILLISECOND, 0);
+        assertEquals(expectRushAt.getTimeInMillis(), nextCh);
+
+        // 08:15 -> 15 min before class -> RUSH mode, classroom promoted to title
+        c.set(2026, Calendar.SEPTEMBER, 7, 8, 15, 0);
+        Widget.State rushSt = Widget.state(s, c.getTimeInMillis());
+        assertEquals(Widget.State.MOOD_RUSH, rushSt.mood);
+        assertEquals("教三-201", rushSt.title);
+        assertTrue(rushSt.pill.contains("15 分钟后出发"));
+        assertTrue(rushSt.next.contains("高等数学"));
+
+        // 09:00 -> LIVE mode
+        c.set(2026, Calendar.SEPTEMBER, 7, 9, 0, 0);
+        Widget.State liveSt = Widget.state(s, c.getTimeInMillis());
+        assertEquals(Widget.State.MOOD_LIVE, liveSt.mood);
+        assertTrue(liveSt.live);
+        assertEquals("高等数学", liveSt.title);
+        assertTrue(liveSt.next.contains("10:05 下课") && liveSt.next.contains("教三-201"));
+
+        // Holiday override -> OFF displays 放假停课
+        s.setDayOverride("2026-09-07", "OFF");
+        Widget.State offSt = Widget.state(s, c.getTimeInMillis());
+        assertEquals(Widget.State.MOOD_NEUTRAL, offSt.mood);
+        assertEquals("放假停课", offSt.pill);
+    }
 }

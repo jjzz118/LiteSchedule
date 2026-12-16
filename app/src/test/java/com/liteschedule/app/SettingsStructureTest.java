@@ -61,5 +61,14 @@ public class SettingsStructureTest {
             assertTrue("Missing dark widget card drawable wg_card_d" + i + ".xml",
                     Files.exists(resDrawable.resolve("wg_card_d" + i + ".xml")));
         }
+        String[] moodDrawables = {
+                "wg_pill_line_rush.xml", "wg_pill_line_rush_d.xml",
+                "wg_pill_line_free.xml", "wg_pill_line_free_d.xml"
+        };
+        for (String d : moodDrawables) {
+            assertTrue("Missing widget mood pill drawable " + d, Files.exists(resDrawable.resolve(d)));
+        }
+        assertTrue("WidgetProvider must never call setGravity via RemoteViews",
+                !readSrc("WidgetProvider.java").contains("\"setGravity\""));
     }
 }

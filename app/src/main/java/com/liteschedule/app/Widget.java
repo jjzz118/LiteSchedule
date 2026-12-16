@@ -10,21 +10,28 @@ import java.util.Date;
  */
 public class Widget {
 
-    /** 卡片上要显示的三行文字 + 左侧色条颜色 */
+    /** 卡片上要显示的内容 + 情景情绪色（与今日页主卡完全一致） */
     public static class State {
-        public String pill = "";     // 小标签，如「今天没课」
-        public String title = "";    // 大字，如「全天自由」
-        public String next = "";     // 底部一行，如「下节课  明天 15:25  工程制图D · M5-310」
+        public static final int MOOD_NEUTRAL = 0; // 今日无课 / 已结束 / 假期
+        public static final int MOOD_LIVE = 1;    // 正在上课（红）
+        public static final int MOOD_RUSH = 2;    // 课前 ≤30 分钟赶课模式（琥珀橙）
+        public static final int MOOD_FREE = 3;    // 距下节课 >30 分钟空档模式（青绿）
+
+        public String pill = "";     // 左上角状态胶囊
+        public String corner = "";   // 右上角周次与今日剩余课数（如「第 7 周 周三 · 剩 2 节」）
+        public String title = "";    // 主标题（赶课模式优先显示教室）
+        public String next = "";     // 底部一行信息
         public int accent = 0;       // Store.COLORS 的下标（缺省蓝）
-        public boolean live = false; // 正在上课：标签换成红底白字，并画出进度条
-        public int pct = 0;          // 这一节上了百分之多少（0–100），只有 live 时有意义
+        public int mood = MOOD_NEUTRAL;
+        public boolean live = false; // 正在上课：显示进度条
+        public int pct = 0;          // 这一节上了百分之多少（0–100）
     }
 
     public static State state(Store s, long nowMs) {
         State st = new State();
         if (s == null || s.ps == null || s.ps.length == 0) {
-            st.title = "课表";
-            st.next = "打开 App 完成设置";
+            st.title = "轻课表";
+            st.next = "打开 App 导入课表";
             return st;
         }
 
@@ -37,6 +44,7 @@ public class Widget {
 
         if (!s.inTerm(w)) {
             st.pill = "假期";
+            st.corner = Store.DAY_NAME[dow - 1];
             st.title = "现在没有课";
             st.next = "第 1 周从 " + s.termStart + " 开始";
             st.accent = 7;
@@ -44,41 +52,83 @@ public class Widget {
         }
 
         ArrayList<Store.Course> list = s.coursesOn(dow, w);
+        String overrideRule = s.overrideOn(dow, w);
         Store.Course live = null, next = null;
+        int remainToday = 0;
         for (int i = 0; i < list.size(); i++) {
             Store.Course c = list.get(i);
             int a = s.startMin(c), b = s.endMin(c);
+            if (nowMin < b) remainToday++;
             if (live == null && nowMin >= a && nowMin < b) live = c;
             if (next == null && nowMin < a) next = c;
         }
+        st.corner = "第 " + w + " 周 " + Store.DAY_NAME[dow - 1]
+                + (remainToday > 0 ? (" · 剩 " + remainToday + " 节") : "");
+
         Store.NextUp nu = s.nextUp(now);
 
         if (live != null) {
-            st.pill = "正在上课 · 还剩 " + Store.human(s.endMin(live) - nowMin);
-            st.title = live.name;
-            st.next = meta(s, live);
-            st.accent = indexOf(live.color);
-            st.live = true;
             int a = s.startMin(live), b = s.endMin(live);
-            st.pct = (int) Math.round((nowMin - a) * 100.0 / Math.max(1, b - a));
-            st.pct = Math.max(0, Math.min(100, st.pct));
+            st.pct = Math.max(0, Math.min(100, (int) Math.round((nowMin - a) * 100.0 / Math.max(1, b - a))));
+            st.pill = "正在上课 · 剩 " + Store.human(b - nowMin);
+            st.title = live.name;
+            String endClock = s.pe[Math.max(0, Math.min(s.pe.length - 1, live.to - 1))];
+            StringBuilder lb = new StringBuilder();
+            lb.append("已上 ").append(st.pct).append("%  ·  ").append(endClock).append(" 下课");
+            if (live.room != null && live.room.trim().length() > 0) {
+                lb.append("  ·  ").append(live.room.trim());
+            }
+            st.next = lb.toString();
+            st.accent = indexOf(live.color);
+            st.mood = State.MOOD_LIVE;
+            st.live = true;
         } else if (next != null) {
-            st.pill = "还有 " + Store.human(s.startMin(next) - nowMin) + " 上课";
-            st.title = next.name;
-            st.next = meta(s, next);
+            int gap = s.startMin(next) - nowMin;
+            boolean hasRoom = next.room != null && next.room.trim().length() > 0;
             st.accent = indexOf(next.color);
+            if (gap <= 30) {
+                // 赶课模式（课前 30 分钟内）：特大号优先展示教室，锁屏/桌面抬眼即走
+                st.mood = State.MOOD_RUSH;
+                st.pill = "即将上课 · " + Store.human(gap) + "后出发";
+                st.title = hasRoom ? next.room.trim() : next.name;
+                st.next = hasRoom
+                        ? (next.name + "  ·  " + s.timeText(next))
+                        : meta(s, next);
+            } else {
+                // 空档模式：主动提示当前可用空闲时长
+                st.mood = State.MOOD_FREE;
+                st.pill = "接下来有 " + Store.human(gap) + " 空闲";
+                st.title = next.name;
+                st.next = "下节  " + meta(s, next);
+            }
         } else if (!list.isEmpty()) {
             st.pill = "今天的课已结束";
             st.title = "可以休息了";
-            st.next = nextLine(s, nu);
+            st.next = idleFooter(s, nu, nowMs);
             st.accent = 0;
         } else {
-            st.pill = "今天没课";
+            st.pill = overrideRule != null ? Store.overrideLabel(overrideRule) : "今天没课";
             st.title = "全天自由";
-            st.next = nextLine(s, nu);
+            st.next = idleFooter(s, nu, nowMs);
             st.accent = 0;
         }
         return st;
+    }
+
+    /** 今日无剩余课程时底栏优先展示 3 天内考试倒计时，否则展示下节课 */
+    private static String idleFooter(Store s, Store.NextUp nu, long nowMs) {
+        ArrayList<Store.Exam> exams = s.upcomingExams(nowMs);
+        if (!exams.isEmpty()) {
+            Store.Exam ex = exams.get(0);
+            long diff = ex.timeMs() - nowMs;
+            if (diff > 0L && (nu == null || diff <= 3L * 86400000L)) {
+                StringBuilder eb = new StringBuilder();
+                eb.append("考试  ").append(ex.countdownText(nowMs)).append(" · ").append(ex.name);
+                if (ex.room != null && ex.room.length() > 0) eb.append(" · ").append(ex.room);
+                return eb.toString();
+            }
+        }
+        return nextLine(s, nu);
     }
 
     /** 正在上/下一节课的副标题：节次 + 时间 + 教室 */
@@ -342,7 +392,8 @@ public class Widget {
         ArrayList<Store.Course> list = s.coursesOn(Store.dayIndex(now), w);
         for (int i = 0; i < list.size(); i++) {
             Store.Course c = list.get(i);
-            int[] marks = new int[]{s.startMin(c), s.endMin(c)};
+            int start = s.startMin(c);
+            int[] marks = new int[]{start - 30, start, s.endMin(c)};
             for (int k = 0; k < marks.length; k++) {
                 if (marks[k] <= nowMin) continue;
                 long at = dayStart + marks[k] * 60000L;

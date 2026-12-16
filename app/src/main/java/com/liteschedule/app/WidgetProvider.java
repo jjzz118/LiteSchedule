@@ -164,12 +164,12 @@ public class WidgetProvider extends AppWidgetProvider {
                     pl.tall ? R.layout.widget_card_tall : R.layout.widget_card);
 
             String pill = st.pill == null ? "" : st.pill;
-            // 正在上课时前面加一颗实心红点：底色用浅红（和谐），靠这颗点把状态点出来（突出）。
-            // 必须在这里拼好——下面 fit() 是按这个字符串量宽度决定字号的。
             if (st.live && pill.length() > 0) pill = "● " + pill;
+            String corner = st.corner == null ? "" : st.corner;
             String title = st.title == null ? "" : st.title;
             String next = st.next == null ? "" : st.next;
             rv.setTextViewText(R.id.w_pill, pill);
+            rv.setTextViewText(R.id.w_corner, corner);
             rv.setTextViewText(R.id.w_title, title);
             rv.setTextViewText(R.id.w_next, next);
             // 左侧色条并进了卡片底色里，换颜色就是换整张底图
@@ -177,20 +177,26 @@ public class WidgetProvider extends AppWidgetProvider {
             // 文字色 / 分隔线走运行时设置：布局里那套是浅色写死的
             rv.setTextColor(R.id.w_title, dk ? 0xFFF2F4F7 : 0xFF14161A);
             rv.setTextColor(R.id.w_next, dk ? 0xFF9AA0A8 : 0xFF6B7280);
-            rv.setInt(R.id.w_div, "setBackgroundColor", dk ? 0xFF252A31 : 0xFFEFF1F4);
-            // 标签底：没有底色，只有一圈文字同色的 1dp 细描边（圆角 9dp）。
-            // 实色底会和卡片左上角那团课程色柔光叠出第二种颜色，羽化底又像一团脏雾，
-            // 描边最干净 —— 底色完全不填，只留一圈线。App 内主卡片用的是同一套做法。
-            int pillColor = st.live
-                    ? (dk ? 0xFFFF8A8A : 0xFFC22F2F)
-                    : (dk ? 0xFF9AA0A8 : 0xFF6E767F);
+            rv.setTextColor(R.id.w_corner, dk ? 0xFF767D87 : 0xFF8C939D);
+            rv.setInt(R.id.w_div, "setBackgroundColor", dk ? 0xFF252A31 : 0xFFEAECEF);
+            // 状态胶囊按情景着色：上课红 / 赶课琥珀橙 / 空档青绿 / 平时中性灰
+            int pillColor;
+            int pillBg;
+            if (st.mood == Widget.State.MOOD_LIVE) {
+                pillColor = dk ? 0xFFFF8A8A : 0xFFC22F2F;
+                pillBg = dk ? R.drawable.wg_pill_line_live_d : R.drawable.wg_pill_line_live;
+            } else if (st.mood == Widget.State.MOOD_RUSH) {
+                pillColor = dk ? 0xFFFFB76B : 0xFFB85C00;
+                pillBg = dk ? R.drawable.wg_pill_line_rush_d : R.drawable.wg_pill_line_rush;
+            } else if (st.mood == Widget.State.MOOD_FREE) {
+                pillColor = dk ? 0xFF5FD4AE : 0xFF177A5C;
+                pillBg = dk ? R.drawable.wg_pill_line_free_d : R.drawable.wg_pill_line_free;
+            } else {
+                pillColor = dk ? 0xFF9AA0A8 : 0xFF6E767F;
+                pillBg = dk ? R.drawable.wg_pill_line_d : R.drawable.wg_pill_line;
+            }
             rv.setTextColor(R.id.w_pill, pillColor);
-            rv.setInt(R.id.w_pill, "setBackgroundResource", st.live
-                    ? (dk ? R.drawable.wg_pill_line_live_d : R.drawable.wg_pill_line_live)
-                    : (dk ? R.drawable.wg_pill_line_d : R.drawable.wg_pill_line));
-            // 上课进度条：只有高卡片 + 正在上课才画；矮卡片位置不够，一律收起。
-            // 颜色不能远程换（setProgressDrawable 不在 RemoteViews 允许的方法里，
-            // 调了会直接「无法加载卡片」），所以深浅色共用一份蓝色轨道，在两边都看得清。
+            rv.setInt(R.id.w_pill, "setBackgroundResource", pillBg);
             boolean showProg = st.live && pl.tall;
             if (showProg) rv.setProgressBar(R.id.w_prog, 100, st.pct, false);
             rv.setViewVisibility(R.id.w_prog, showProg ? View.VISIBLE : View.GONE);
@@ -205,25 +211,19 @@ public class WidgetProvider extends AppWidgetProvider {
                 rv.setViewPadding(R.id.w_top, 0, dp(c, pl.topPadTop), 0, dp(c, pl.topPadBottom));
             }
 
-            // 文字对齐：RemoteViews 里对 TextView 调 setGravity 会直接「无法加载卡片」
-            // （只有 LinearLayout 的 setGravity 被允许远程调用），所以居中改用左右内边距：
-            // 量出文字实际宽度，把左边距补到 (可用宽度 - 文字宽度)/2，文字就落在中间。
-            // 小标签是 wrap_content 的胶囊，靠边距推会让背景拉满整行，所以它始终贴左。
-
-            // 卡片放大后字号跟着放大，但课程名、下节课那行长度不可控，得先量宽度再定字号，
-            // 否则 4×2 上就变成「下节课 周一 08:30 高等数学 · 教三-…」这种半截话。
             int avail = Math.max(60, w - pl.padH - Math.max(10, pl.padH - 2) - 6);
+            boolean showCorner = pl.showPill && corner.length() > 0 && w >= 210;
+            int pillAvail = showCorner ? Math.max(80, Math.round(avail * 0.62f)) : avail;
             float titleSp = fit(c, title, pl.titleSp, avail, true);
-            float pillSp = fit(c, pill, pl.pillSp, avail, true);
+            float pillSp = fit(c, pill, pl.pillSp, pillAvail, true);
             float nextSp = fit(c, next, pl.nextSp, avail, false);
+            float cornerSp = Math.max(9.5f, Math.min(12.5f, pillSp - 0.5f));
 
             rv.setTextViewTextSize(R.id.w_title, TypedValue.COMPLEX_UNIT_SP, titleSp);
             rv.setTextViewTextSize(R.id.w_pill, TypedValue.COMPLEX_UNIT_SP, pillSp);
+            rv.setTextViewTextSize(R.id.w_corner, TypedValue.COMPLEX_UNIT_SP, cornerSp);
             rv.setTextViewTextSize(R.id.w_next, TypedValue.COMPLEX_UNIT_SP, nextSp);
 
-            // 居中：量出真实字宽，把左边距补到 (可用宽度 - 字宽)/2（见上面为什么不用 setGravity）
-            // 底栏这行的左内边距同时还要兼做「分隔线位置」，所以两边都算好一次设完，
-            // 免得后一次 setViewPadding 把前一次覆盖掉。
             int nextLeft = 0;
             if (pl.align == 1) {
                 int availPx = Math.round(avail * c.getResources().getDisplayMetrics().density);
@@ -233,18 +233,16 @@ public class WidgetProvider extends AppWidgetProvider {
             } else {
                 rv.setViewPadding(R.id.w_title, 0, 0, 0, 0);
             }
-            // 上内边距 = 分隔线抬高量：横杠往上走，底栏文字原地不动（见 Widget.Plan#divPadTop）
-            // 下内边距 = 底栏抬高量：线和字一起往上浮一点（见 Widget.Plan#nextPadBottom）
             rv.setViewPadding(R.id.w_next, nextLeft,
                     dp(c, pl.divPadTop), 0, dp(c, pl.nextPadBottom));
 
             boolean showNext = pl.showNext && next.length() > 0;
-            // 两套布局都有分隔线：高卡片那版把它放在底栏上沿，矮卡片那版夹在中间。
-            // 设置里选了「隐藏」就整条不画（w_next 上内边距同时清零，不然会留一道空档）
             rv.setViewVisibility(R.id.w_div, (showNext && !pl.hideDiv) ? View.VISIBLE : View.GONE);
             rv.setViewVisibility(R.id.w_next, showNext ? View.VISIBLE : View.GONE);
-            rv.setViewVisibility(R.id.w_pill,
-                    (pl.showPill && pill.length() > 0) ? View.VISIBLE : View.GONE);
+            boolean showPillRow = pl.showPill && pill.length() > 0;
+            rv.setViewVisibility(R.id.w_head, showPillRow ? View.VISIBLE : View.GONE);
+            rv.setViewVisibility(R.id.w_pill, showPillRow ? View.VISIBLE : View.GONE);
+            rv.setViewVisibility(R.id.w_corner, showCorner ? View.VISIBLE : View.GONE);
             m.updateAppWidget(id, rv);
         } catch (Throwable t) {
             /* 忽略：单个卡片画失败不影响其它卡片 */
