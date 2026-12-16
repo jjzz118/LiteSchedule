@@ -1664,30 +1664,23 @@ public class MainActivity extends Activity {
                 int target = viewWeek + dir;
                 boolean valid = target >= 1 && target <= S.totalWeeks;
                 float tx = valid ? (dx * 0.65f) : (dx * 0.22f);
-                if (tx > w) tx = w;
-                if (tx < -w) tx = -w;
-                act.setAlpha(1f);
+                float maxDrag = Math.max(Ui.dp(110), w * 0.36f);
+                if (tx > maxDrag) tx = maxDrag;
+                if (tx < -maxDrag) tx = -maxDrag;
                 act.setTranslationX(tx);
-                if (valid) {
-                    if (bufWeek[0] != target) {
-                        buf.setWeek(target);
-                        buf.setCompareFreeSlots(compareProfile != null
-                                ? ScheduleCompare.findCommonFree(S, compareProfile, target) : null);
-                        bufWeek[0] = target;
-                    }
-                    buf.setAlpha(1f);
-                    buf.setTranslationX(dir > 0 ? (tx + w) : (tx - w));
-                    if (buf.getVisibility() != View.VISIBLE) buf.setVisibility(View.VISIBLE);
-                } else {
-                    buf.setVisibility(View.INVISIBLE);
+                act.setAlpha(1f - Math.min(0.16f, Math.abs(tx) / Math.max(1f, w)));
+                // 拖拽全程仅静默预缓存相邻周，buf 保持隐藏，完全保留 v3.0.3 轻快跟手手感
+                if (valid && bufWeek[0] != target) {
+                    buf.setWeek(target);
+                    buf.setCompareFreeSlots(compareProfile != null
+                            ? ScheduleCompare.findCommonFree(S, compareProfile, target) : null);
+                    bufWeek[0] = target;
                 }
             }
 
-            public void onRelease(int delta, float dx) {
+            public void onRelease(final int delta, float dx) {
                 final WeekView act = pair[curIdx[0]];
                 final WeekView buf = pair[1 - curIdx[0]];
-                float w = grid.getWidth() > 0 ? grid.getWidth()
-                        : getResources().getDisplayMetrics().widthPixels;
                 final int mySerial = ++animSerial[0];
                 int target = viewWeek + delta;
                 if (delta != 0 && target >= 1 && target <= S.totalWeeks) {
@@ -1697,52 +1690,49 @@ public class MainActivity extends Activity {
                                 ? ScheduleCompare.findCommonFree(S, compareProfile, target) : null);
                         bufWeek[0] = target;
                     }
-                    float actStart = act.getTranslationX();
-                    buf.setAlpha(1f);
-                    buf.setTranslationX(delta > 0 ? (actStart + w) : (actStart - w));
-                    buf.setVisibility(View.VISIBLE);
                     viewWeek = target;
                     pendingTarget[0] = target;
                     settling[0] = true;
                     updateChrome.run();
-                    float remain = Math.abs(buf.getTranslationX());
-                    long dur = Math.max(150L, Math.min(230L, Math.round(230f * (remain / Math.max(1f, w)))));
                     act.animate().cancel();
                     buf.animate().cancel();
-                    act.animate().translationX(delta > 0 ? -w : w)
-                            .setDuration(dur).setInterpolator(Fx.EASE).withLayer().start();
-                    buf.animate().translationX(0f)
-                            .setDuration(dur).setInterpolator(Fx.EASE).withLayer()
+                    // 先快退旧周（85ms 完全离场隐藏），再轻入新周（145ms），两周绝不重叠零残影
+                    float outX = act.getTranslationX() + (delta > 0 ? -Ui.dp(36) : Ui.dp(36));
+                    act.animate().translationX(outX).alpha(0f)
+                            .setDuration(85L).setInterpolator(Fx.EASE).withLayer()
                             .withEndAction(new Runnable() {
                                 public void run() {
                                     if (mySerial != animSerial[0]) return;
-                                    curIdx[0] = 1 - curIdx[0];
                                     act.setVisibility(View.INVISIBLE);
                                     act.setTranslationX(0f);
                                     act.setAlpha(1f);
-                                    bufWeek[0] = -1;
-                                    settling[0] = false;
-                                    pendingTarget[0] = -1;
-                                    lastGrid = buf;
+                                    buf.setAlpha(0f);
+                                    buf.setTranslationX(delta > 0 ? Ui.dp(26) : -Ui.dp(26));
+                                    buf.setVisibility(View.VISIBLE);
+                                    buf.animate().translationX(0f).alpha(1f)
+                                            .setDuration(145L).setInterpolator(Fx.EASE).withLayer()
+                                            .withEndAction(new Runnable() {
+                                                public void run() {
+                                                    if (mySerial != animSerial[0]) return;
+                                                    curIdx[0] = 1 - curIdx[0];
+                                                    bufWeek[0] = -1;
+                                                    settling[0] = false;
+                                                    pendingTarget[0] = -1;
+                                                    lastGrid = buf;
+                                                }
+                                            }).start();
                                 }
                             }).start();
                 } else {
                     settling[0] = true;
                     pendingTarget[0] = -1;
                     act.animate().cancel();
-                    buf.animate().cancel();
-                    if (buf.getVisibility() == View.VISIBLE) {
-                        float bufEnd = act.getTranslationX() < 0f ? w : -w;
-                        buf.animate().translationX(bufEnd)
-                                .setDuration(180L).setInterpolator(Fx.EASE).withLayer().start();
-                    }
-                    act.animate().translationX(0f)
+                    act.animate().translationX(0f).alpha(1f)
                             .setDuration(180L).setInterpolator(Fx.EASE).withLayer()
                             .withEndAction(new Runnable() {
                                 public void run() {
                                     if (mySerial != animSerial[0]) return;
                                     buf.setVisibility(View.INVISIBLE);
-                                    buf.setTranslationX(0f);
                                     bufWeek[0] = -1;
                                     settling[0] = false;
                                 }
@@ -1768,39 +1758,42 @@ public class MainActivity extends Activity {
             public void go(int target) {
                 finishPendingSettle.run();
                 if (target < 1 || target > S.totalWeeks || target == viewWeek) return;
-                int dir = target > viewWeek ? 1 : -1;
+                final int dir = target > viewWeek ? 1 : -1;
                 final WeekView act = pair[curIdx[0]];
                 final WeekView buf = pair[1 - curIdx[0]];
-                float w = grid.getWidth() > 0 ? grid.getWidth()
-                        : getResources().getDisplayMetrics().widthPixels;
                 final int mySerial = ++animSerial[0];
                 buf.setWeek(target);
                 buf.setCompareFreeSlots(compareProfile != null
                         ? ScheduleCompare.findCommonFree(S, compareProfile, target) : null);
-                buf.setAlpha(1f);
-                buf.setTranslationX(dir > 0 ? w : -w);
-                buf.setVisibility(View.VISIBLE);
                 viewWeek = target;
                 pendingTarget[0] = target;
                 settling[0] = true;
                 updateChrome.run();
                 act.animate().cancel();
                 buf.animate().cancel();
-                act.animate().translationX(dir > 0 ? -w : w)
-                        .setDuration(220L).setInterpolator(Fx.EASE).withLayer().start();
-                buf.animate().translationX(0f)
-                        .setDuration(220L).setInterpolator(Fx.EASE).withLayer()
+                act.animate().translationX(dir > 0 ? -Ui.dp(36) : Ui.dp(36)).alpha(0f)
+                        .setDuration(85L).setInterpolator(Fx.EASE).withLayer()
                         .withEndAction(new Runnable() {
                             public void run() {
                                 if (mySerial != animSerial[0]) return;
-                                curIdx[0] = 1 - curIdx[0];
                                 act.setVisibility(View.INVISIBLE);
                                 act.setTranslationX(0f);
                                 act.setAlpha(1f);
-                                bufWeek[0] = -1;
-                                settling[0] = false;
-                                pendingTarget[0] = -1;
-                                lastGrid = buf;
+                                buf.setAlpha(0f);
+                                buf.setTranslationX(dir > 0 ? Ui.dp(26) : -Ui.dp(26));
+                                buf.setVisibility(View.VISIBLE);
+                                buf.animate().translationX(0f).alpha(1f)
+                                        .setDuration(145L).setInterpolator(Fx.EASE).withLayer()
+                                        .withEndAction(new Runnable() {
+                                            public void run() {
+                                                if (mySerial != animSerial[0]) return;
+                                                curIdx[0] = 1 - curIdx[0];
+                                                bufWeek[0] = -1;
+                                                settling[0] = false;
+                                                pendingTarget[0] = -1;
+                                                lastGrid = buf;
+                                            }
+                                        }).start();
                             }
                         }).start();
             }
