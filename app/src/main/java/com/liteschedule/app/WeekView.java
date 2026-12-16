@@ -656,8 +656,7 @@ public class WeekView extends View {
                     float dx = e.getRawX() - downRawX;
                     long dt = Math.max(1L, System.currentTimeMillis() - downAt);
                     float vx = Math.abs(dx) / dt; // px / ms
-                    float halfTrigger = Math.min(Ui.dp(72), getWidth() * 0.22f);
-                    boolean triggered = Math.abs(dx) >= halfTrigger
+                    boolean triggered = Math.abs(dx) >= Ui.dp(44)
                             || (Math.abs(dx) >= Ui.dp(20) && vx >= 0.35f);
                     boolean canPrev = triggered && dx > 0f && week > 1;
                     boolean canNext = triggered && dx < 0f && week < S.totalWeeks;

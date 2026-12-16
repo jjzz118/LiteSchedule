@@ -1610,8 +1610,8 @@ public class MainActivity extends Activity {
             public void run() {
                 int nowCur = S.weekOf(new Date());
                 String dt = viewWeek == nowCur ? ("第 " + viewWeek + " 周 · 本周") : ("第 " + viewWeek + " 周");
-                Fx.swapText(hDate, dt);
-                Fx.swapText(lbl, "第 " + viewWeek + " 周  ▾");
+                hDate.setText(dt);
+                lbl.setText("第 " + viewWeek + " 周  ▾");
                 backWrap.setVisibility(viewWeek == nowCur ? View.INVISIBLE : View.VISIBLE);
                 if (compareProfile != null && compareTvRef[0] != null) {
                     int cnt = ScheduleCompare.findCommonFree(S, compareProfile, viewWeek).size();
@@ -1634,11 +1634,9 @@ public class MainActivity extends Activity {
                 act.setTranslationX(0f);
                 act.setAlpha(1f);
                 act.setVisibility(View.VISIBLE);
-                act.setLayerType(View.LAYER_TYPE_NONE, null);
                 buf.setVisibility(View.INVISIBLE);
                 buf.setTranslationX(0f);
                 buf.setAlpha(1f);
-                buf.setLayerType(View.LAYER_TYPE_NONE, null);
                 bufWeek[0] = -1;
                 settling[0] = false;
                 pendingTarget[0] = -1;
@@ -1654,7 +1652,6 @@ public class MainActivity extends Activity {
         final WeekView.OnWeekDrag dragCb = new WeekView.OnWeekDrag() {
             public void onDragStart() {
                 finishPendingSettle.run();
-                pair[curIdx[0]].setLayerType(View.LAYER_TYPE_HARDWARE, null);
             }
 
             public void onDrag(float dx) {
@@ -1665,23 +1662,19 @@ public class MainActivity extends Activity {
                 int dir = dx < 0f ? 1 : -1;
                 int target = viewWeek + dir;
                 boolean valid = target >= 1 && target <= S.totalWeeks;
-                if (!valid) {
-                    act.setTranslationX(dx * 0.22f);
-                    buf.setVisibility(View.INVISIBLE);
-                    return;
-                }
-                float tx = Math.max(-w, Math.min(w, dx));
-                if (bufWeek[0] != target) {
-                    buf.setLayerType(View.LAYER_TYPE_NONE, null);
+                float tx = valid ? (dx * 0.65f) : (dx * 0.22f);
+                float maxDrag = Math.max(Ui.dp(110), w * 0.36f);
+                if (tx > maxDrag) tx = maxDrag;
+                if (tx < -maxDrag) tx = -maxDrag;
+                act.setTranslationX(tx);
+                act.setAlpha(1f - Math.min(0.16f, Math.abs(tx) / Math.max(1f, w)));
+                // 静默预加载相邻周缓存，松手瞬间零延迟直接滑入
+                if (valid && bufWeek[0] != target) {
                     buf.setWeek(target);
                     buf.setCompareFreeSlots(compareProfile != null
                             ? ScheduleCompare.findCommonFree(S, compareProfile, target) : null);
-                    buf.setLayerType(View.LAYER_TYPE_HARDWARE, null);
                     bufWeek[0] = target;
                 }
-                if (buf.getVisibility() != View.VISIBLE) buf.setVisibility(View.VISIBLE);
-                act.setTranslationX(tx);
-                buf.setTranslationX(dir > 0 ? (tx + w) : (tx - w));
             }
 
             public void onRelease(int delta, float dx) {
@@ -1693,36 +1686,32 @@ public class MainActivity extends Activity {
                 int target = viewWeek + delta;
                 if (delta != 0 && target >= 1 && target <= S.totalWeeks) {
                     if (bufWeek[0] != target) {
-                        buf.setLayerType(View.LAYER_TYPE_NONE, null);
                         buf.setWeek(target);
                         buf.setCompareFreeSlots(compareProfile != null
                                 ? ScheduleCompare.findCommonFree(S, compareProfile, target) : null);
-                        buf.setLayerType(View.LAYER_TYPE_HARDWARE, null);
                         bufWeek[0] = target;
-                        float startBuf = delta > 0 ? (act.getTranslationX() + w) : (act.getTranslationX() - w);
-                        buf.setTranslationX(startBuf);
                     }
+                    float shift = Math.max(w * 0.16f, Math.abs(act.getTranslationX()) + Ui.dp(36));
+                    buf.setAlpha(0f);
+                    buf.setTranslationX(delta > 0 ? shift : -shift);
                     buf.setVisibility(View.VISIBLE);
                     viewWeek = target;
                     pendingTarget[0] = target;
                     settling[0] = true;
                     updateChrome.run();
-                    float remain = Math.abs(buf.getTranslationX());
-                    long dur = Math.max(120L, Math.min(220L, Math.round(220f * (remain / Math.max(1f, w)))));
                     act.animate().cancel();
                     buf.animate().cancel();
-                    act.animate().translationX(delta > 0 ? -w : w)
-                            .setDuration(dur).setInterpolator(Fx.EASE).start();
-                    buf.animate().translationX(0f)
-                            .setDuration(dur).setInterpolator(Fx.EASE)
+                    act.animate().translationX(delta > 0 ? -shift : shift).alpha(0f)
+                            .setDuration(210L).setInterpolator(Fx.EASE).withLayer().start();
+                    buf.animate().translationX(0f).alpha(1f)
+                            .setDuration(210L).setInterpolator(Fx.EASE).withLayer()
                             .withEndAction(new Runnable() {
                                 public void run() {
                                     if (mySerial != animSerial[0]) return;
                                     curIdx[0] = 1 - curIdx[0];
                                     act.setVisibility(View.INVISIBLE);
                                     act.setTranslationX(0f);
-                                    act.setLayerType(View.LAYER_TYPE_NONE, null);
-                                    buf.setLayerType(View.LAYER_TYPE_NONE, null);
+                                    act.setAlpha(1f);
                                     bufWeek[0] = -1;
                                     settling[0] = false;
                                     pendingTarget[0] = -1;
@@ -1733,22 +1722,12 @@ public class MainActivity extends Activity {
                     settling[0] = true;
                     pendingTarget[0] = -1;
                     act.animate().cancel();
-                    buf.animate().cancel();
-                    long dur = 185L;
-                    if (buf.getVisibility() == View.VISIBLE) {
-                        float bufEnd = act.getTranslationX() < 0f ? w : -w;
-                        buf.animate().translationX(bufEnd)
-                                .setDuration(dur).setInterpolator(Fx.EASE).start();
-                    }
-                    act.animate().translationX(0f)
-                            .setDuration(dur).setInterpolator(Fx.EASE)
+                    act.animate().translationX(0f).alpha(1f)
+                            .setDuration(180L).setInterpolator(Fx.EASE).withLayer()
                             .withEndAction(new Runnable() {
                                 public void run() {
                                     if (mySerial != animSerial[0]) return;
                                     buf.setVisibility(View.INVISIBLE);
-                                    buf.setTranslationX(0f);
-                                    act.setLayerType(View.LAYER_TYPE_NONE, null);
-                                    buf.setLayerType(View.LAYER_TYPE_NONE, null);
                                     bufWeek[0] = -1;
                                     settling[0] = false;
                                 }
@@ -1779,14 +1758,13 @@ public class MainActivity extends Activity {
                 final WeekView buf = pair[1 - curIdx[0]];
                 float w = grid.getWidth() > 0 ? grid.getWidth()
                         : getResources().getDisplayMetrics().widthPixels;
+                float shift = w * 0.16f;
                 final int mySerial = ++animSerial[0];
-                act.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-                buf.setLayerType(View.LAYER_TYPE_NONE, null);
                 buf.setWeek(target);
                 buf.setCompareFreeSlots(compareProfile != null
                         ? ScheduleCompare.findCommonFree(S, compareProfile, target) : null);
-                buf.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-                buf.setTranslationX(dir > 0 ? w : -w);
+                buf.setAlpha(0f);
+                buf.setTranslationX(dir > 0 ? shift : -shift);
                 buf.setVisibility(View.VISIBLE);
                 viewWeek = target;
                 pendingTarget[0] = target;
@@ -1794,18 +1772,17 @@ public class MainActivity extends Activity {
                 updateChrome.run();
                 act.animate().cancel();
                 buf.animate().cancel();
-                act.animate().translationX(dir > 0 ? -w : w)
-                        .setDuration(220L).setInterpolator(Fx.EASE).start();
-                buf.animate().translationX(0f)
-                        .setDuration(220L).setInterpolator(Fx.EASE)
+                act.animate().translationX(dir > 0 ? -shift : shift).alpha(0f)
+                        .setDuration(210L).setInterpolator(Fx.EASE).withLayer().start();
+                buf.animate().translationX(0f).alpha(1f)
+                        .setDuration(210L).setInterpolator(Fx.EASE).withLayer()
                         .withEndAction(new Runnable() {
                             public void run() {
                                 if (mySerial != animSerial[0]) return;
                                 curIdx[0] = 1 - curIdx[0];
                                 act.setVisibility(View.INVISIBLE);
                                 act.setTranslationX(0f);
-                                act.setLayerType(View.LAYER_TYPE_NONE, null);
-                                buf.setLayerType(View.LAYER_TYPE_NONE, null);
+                                act.setAlpha(1f);
                                 bufWeek[0] = -1;
                                 settling[0] = false;
                                 pendingTarget[0] = -1;

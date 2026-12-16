@@ -165,11 +165,9 @@ public class WidgetProvider extends AppWidgetProvider {
 
             String pill = st.pill == null ? "" : st.pill;
             if (st.live && pill.length() > 0) pill = "● " + pill;
-            String corner = st.corner == null ? "" : st.corner;
             String title = st.title == null ? "" : st.title;
             String next = st.next == null ? "" : st.next;
             rv.setTextViewText(R.id.w_pill, pill);
-            rv.setTextViewText(R.id.w_corner, corner);
             rv.setTextViewText(R.id.w_title, title);
             rv.setTextViewText(R.id.w_next, next);
             // 左侧色条并进了卡片底色里，换颜色就是换整张底图
@@ -177,51 +175,34 @@ public class WidgetProvider extends AppWidgetProvider {
             // 文字色 / 分隔线走运行时设置：布局里那套是浅色写死的
             rv.setTextColor(R.id.w_title, dk ? 0xFFF2F4F7 : 0xFF14161A);
             rv.setTextColor(R.id.w_next, dk ? 0xFF9AA0A8 : 0xFF6B7280);
-            rv.setTextColor(R.id.w_corner, dk ? 0xFF767D87 : 0xFF8C939D);
             rv.setInt(R.id.w_div, "setBackgroundColor", dk ? 0xFF252A31 : 0xFFEAECEF);
-            // 状态胶囊按情景着色：上课红 / 赶课琥珀橙 / 空档青绿 / 平时中性灰
-            int pillColor;
-            int pillBg;
-            if (st.mood == Widget.State.MOOD_LIVE) {
-                pillColor = dk ? 0xFFFF8A8A : 0xFFC22F2F;
-                pillBg = dk ? R.drawable.wg_pill_line_live_d : R.drawable.wg_pill_line_live;
-            } else if (st.mood == Widget.State.MOOD_RUSH) {
-                pillColor = dk ? 0xFFFFB76B : 0xFFB85C00;
-                pillBg = dk ? R.drawable.wg_pill_line_rush_d : R.drawable.wg_pill_line_rush;
-            } else if (st.mood == Widget.State.MOOD_FREE) {
-                pillColor = dk ? 0xFF5FD4AE : 0xFF177A5C;
-                pillBg = dk ? R.drawable.wg_pill_line_free_d : R.drawable.wg_pill_line_free;
-            } else {
-                pillColor = dk ? 0xFF9AA0A8 : 0xFF6E767F;
-                pillBg = dk ? R.drawable.wg_pill_line_d : R.drawable.wg_pill_line;
-            }
+            // 标签只留 1dp 极细描边、完全透明底色，与左上角课程柔光自然融合不突兀
+            int pillColor = st.live
+                    ? (dk ? 0xFFFF8A8A : 0xFFC22F2F)
+                    : (dk ? 0xFF9AA0A8 : 0xFF6E767F);
             rv.setTextColor(R.id.w_pill, pillColor);
-            rv.setInt(R.id.w_pill, "setBackgroundResource", pillBg);
+            rv.setInt(R.id.w_pill, "setBackgroundResource", st.live
+                    ? (dk ? R.drawable.wg_pill_line_live_d : R.drawable.wg_pill_line_live)
+                    : (dk ? R.drawable.wg_pill_line_d : R.drawable.wg_pill_line));
             boolean showProg = st.live && pl.tall;
             if (showProg) rv.setProgressBar(R.id.w_prog, 100, st.pct, false);
             rv.setViewVisibility(R.id.w_prog, showProg ? View.VISIBLE : View.GONE);
             rv.setOnClickPendingIntent(R.id.w_root, openApp(c));
 
-            // 上下留白分开给：靠上/靠下就是不等的上下边距，总高度不变所以不会被卡片裁
             rv.setViewPadding(R.id.w_body,
                     dp(c, pl.padH), dp(c, pl.padTop),
                     dp(c, Math.max(10, pl.padH - 2)), dp(c, pl.padBottom));
-            // 高卡片挪的是「标签+大字」那一层，底栏留在原地
             if (pl.tall) {
                 rv.setViewPadding(R.id.w_top, 0, dp(c, pl.topPadTop), 0, dp(c, pl.topPadBottom));
             }
 
             int avail = Math.max(60, w - pl.padH - Math.max(10, pl.padH - 2) - 6);
-            boolean showCorner = pl.showPill && corner.length() > 0 && w >= 210;
-            int pillAvail = showCorner ? Math.max(80, Math.round(avail * 0.62f)) : avail;
             float titleSp = fit(c, title, pl.titleSp, avail, true);
-            float pillSp = fit(c, pill, pl.pillSp, pillAvail, true);
+            float pillSp = fit(c, pill, pl.pillSp, avail, true);
             float nextSp = fit(c, next, pl.nextSp, avail, false);
-            float cornerSp = Math.max(9.5f, Math.min(12.5f, pillSp - 0.5f));
 
             rv.setTextViewTextSize(R.id.w_title, TypedValue.COMPLEX_UNIT_SP, titleSp);
             rv.setTextViewTextSize(R.id.w_pill, TypedValue.COMPLEX_UNIT_SP, pillSp);
-            rv.setTextViewTextSize(R.id.w_corner, TypedValue.COMPLEX_UNIT_SP, cornerSp);
             rv.setTextViewTextSize(R.id.w_next, TypedValue.COMPLEX_UNIT_SP, nextSp);
 
             int nextLeft = 0;
@@ -239,10 +220,8 @@ public class WidgetProvider extends AppWidgetProvider {
             boolean showNext = pl.showNext && next.length() > 0;
             rv.setViewVisibility(R.id.w_div, (showNext && !pl.hideDiv) ? View.VISIBLE : View.GONE);
             rv.setViewVisibility(R.id.w_next, showNext ? View.VISIBLE : View.GONE);
-            boolean showPillRow = pl.showPill && pill.length() > 0;
-            rv.setViewVisibility(R.id.w_head, showPillRow ? View.VISIBLE : View.GONE);
-            rv.setViewVisibility(R.id.w_pill, showPillRow ? View.VISIBLE : View.GONE);
-            rv.setViewVisibility(R.id.w_corner, showCorner ? View.VISIBLE : View.GONE);
+            rv.setViewVisibility(R.id.w_pill,
+                    (pl.showPill && pill.length() > 0) ? View.VISIBLE : View.GONE);
             m.updateAppWidget(id, rv);
         } catch (Throwable t) {
             /* 忽略：单个卡片画失败不影响其它卡片 */
