@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 方案 6 · 半透液态玻璃风（4×2 高卡，壁纸透出） -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/wg_glass_light">
+
+    <LinearLayout
+        android:id="@+id/w_body"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingLeft="18dp"
+        android:paddingRight="18dp"
+        android:paddingTop="15dp"
+        android:paddingBottom="15dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/w_pill"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:textSize="11.5sp"
+                android:textStyle="bold"
+                android:textColor="#C22F2F"
+                android:includeFontPadding="false"
+                android:text="● 正在上课 · 剩 35 分" />
+
+            <TextView
+                android:id="@+id/w_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingLeft="8dp"
+                android:maxLines="1"
+                android:fontFeatureSettings="tnum"
+                android:textSize="11.5sp"
+                android:textStyle="bold"
+                android:textColor="#3A4454"
+                android:includeFontPadding="false"
+                android:text="第 7 周 周三" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/w_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:textSize="23sp"
+                android:textStyle="bold"
+                android:textColor="#14161A"
+                android:includeFontPadding="false"
+                android:text="高等数学" />
+
+            <TextView
+                android:id="@+id/w_sub"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:textSize="12.5sp"
+                android:textColor="#333D4D"
+                android:includeFontPadding="false"
+                android:text="教三-201 · 08:30 – 10:05" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <ProgressBar
+                android:id="@+id/w_prog_l"
+                style="@android:style/Widget.ProgressBar.Horizontal"
+                android:layout_width="0dp"
+                android:layout_height="4dp"
+                android:layout_weight="1"
+                android:layout_marginRight="10dp"
+                android:max="100"
+                android:progress="63"
+                android:progressDrawable="@drawable/wg_prog_glass_l"
+                android:indeterminate="false" />
+
+            <ProgressBar
+                android:id="@+id/w_prog_d"
+                style="@android:style/Widget.ProgressBar.Horizontal"
+                android:layout_width="0dp"
+                android:layout_height="4dp"
+                android:layout_weight="1"
+                android:layout_marginRight="10dp"
+                android:max="100"
+                android:progress="63"
+                android:progressDrawable="@drawable/wg_prog_glass_d"
+                android:indeterminate="false"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/w_next"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:textSize="11.5sp"
+                android:textStyle="bold"
+                android:textColor="#3A4454"
+                android:includeFontPadding="false"
+                android:text="下节 10:25 英语" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

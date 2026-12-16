@@ -177,8 +177,12 @@ public class ScheduleFeaturesTest {
     }
 
     @Test
-    public void widgetState_supportsUpcomingLiveAndHolidayOverrides() {
+    public void widgetState_supportsAllFourStylesAndHolidayOverrides() {
         Store s = createMemoryStore();
+        assertEquals(Widget.STYLE_TIMELINE, Widget.clampStyle(-1));
+        assertEquals(Widget.STYLE_TIMELINE, Widget.clampStyle(99));
+        assertEquals(Widget.STYLE_TICKET, Widget.clampStyle(Widget.STYLE_TICKET));
+
         // Monday 2026-09-07: 高等数学 08:30-10:05 (教三-201), 大学英语 10:25-12:00 (外语楼-105)
         Calendar c = Calendar.getInstance();
         c.set(Calendar.MILLISECOND, 0);
@@ -187,32 +191,42 @@ public class ScheduleFeaturesTest {
         c.set(2026, Calendar.SEPTEMBER, 7, 7, 30, 0);
         Widget.State beforeSt = Widget.state(s, c.getTimeInMillis());
         assertFalse(beforeSt.live);
+        assertFalse(beforeSt.rush);
         assertEquals("高等数学", beforeSt.title);
-        assertTrue(beforeSt.next.startsWith("教三-201"));
+        assertEquals("教三-201", beforeSt.room);
+        assertEquals("08:30", beforeSt.startClock);
+        assertEquals("10:05", beforeSt.endClock);
+        assertEquals(2, beforeSt.daySegs.size());
+        assertEquals("08:30", beforeSt.ringMain);
         long nextCh = Widget.nextChange(s, c.getTimeInMillis());
         Calendar expectRushAt = Calendar.getInstance();
         expectRushAt.set(2026, Calendar.SEPTEMBER, 7, 8, 0, 0);
         expectRushAt.set(Calendar.MILLISECOND, 0);
         assertEquals(expectRushAt.getTimeInMillis(), nextCh);
 
-        // 08:15 -> 15 min before class -> upcoming pill + classroom-first subtitle
+        // 08:15 -> 15 min before class -> rush mode
         c.set(2026, Calendar.SEPTEMBER, 7, 8, 15, 0);
         Widget.State soonSt = Widget.state(s, c.getTimeInMillis());
-        assertTrue(soonSt.pill.contains("即将上课"));
-        assertEquals("高等数学", soonSt.title);
-        assertTrue(soonSt.next.startsWith("教三-201"));
+        assertTrue(soonSt.rush);
+        assertEquals("15", soonSt.ringMain);
+        assertEquals("15m", soonSt.ringCompact);
+        assertTrue(soonSt.pill.contains("15 分钟后出发"));
 
         // 09:00 -> LIVE mode
         c.set(2026, Calendar.SEPTEMBER, 7, 9, 0, 0);
         Widget.State liveSt = Widget.state(s, c.getTimeInMillis());
         assertTrue(liveSt.live);
         assertEquals("高等数学", liveSt.title);
-        assertTrue(liveSt.next.contains("10:05 下课") && liveSt.next.contains("教三-201"));
+        assertEquals("教三-201", liveSt.room);
+        assertTrue(liveSt.sub.contains("10:05 下课") && liveSt.sub.contains("教三-201"));
+        assertTrue(liveSt.next.contains("大学英语"));
+        assertTrue(liveSt.daySegs.get(0).live);
 
         // Holiday override -> OFF displays 放假停课
         s.setDayOverride("2026-09-07", "OFF");
         Widget.State offSt = Widget.state(s, c.getTimeInMillis());
         assertFalse(offSt.live);
         assertEquals("放假停课", offSt.pill);
+        assertEquals(0, offSt.daySegs.size());
     }
 }

@@ -210,6 +210,8 @@ public class Store {
     public int weekColScale = 100;   // 每天的宽度（宽）
     /** 桌面卡片的字号（百分比，100 = 默认；70%–150%） */
     public int widgetSize = 100;
+    /** 桌面卡片样式：0 时间轨 / 1 极简圆环 / 2 半透玻璃 / 3 登机牌 */
+    public int widgetStyle = 0;
     /** 卡片里的留白：0 紧凑 / 1 标准 / 2 宽松 */
     public int widgetPad = 1;
     /** 卡片里内容的位置：0 靠上 / 1 居中 / 2 靠下 */
@@ -1121,6 +1123,7 @@ public class Store {
             o.put("weekRowScale", weekRowScale);
             o.put("weekColScale", weekColScale);
             o.put("widgetSize", widgetSize);
+            o.put("widgetStyle", widgetStyle);
             o.put("widgetPad", widgetPad);
             o.put("widgetVPos", widgetVPos);
             o.put("widgetAlign", widgetAlign);
@@ -1361,6 +1364,7 @@ public class Store {
             weekRowScale = clampScale(o.optInt("weekRowScale", 100));
             weekColScale = clampScale(o.optInt("weekColScale", 100));
             widgetSize = Widget.clampSize(o.optInt("widgetSize", 100));
+            widgetStyle = Widget.clampStyle(o.optInt("widgetStyle", 0));
             widgetPad = Widget.clampPad(o.optInt("widgetPad", 1));
             widgetVPos = Widget.clampVPos(o.optInt("widgetVPos", 1));
             widgetAlign = Widget.clampAlign(o.optInt("widgetAlign", 0));

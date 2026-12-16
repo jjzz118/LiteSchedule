@@ -40,7 +40,7 @@ public class SettingsStructureTest {
                 "切换课表", "管理课程", "第 1 周周一", "学期总周数", "作息方案", "调休 / 停课", "课前提醒",
                 "考试倒计时", "双人共同空闲",
                 "从教务系统导入", "立即更新课表", "每次打开自动更新", "手动数据接口",
-                "深浅色", "课表字号", "显示非本周课程", "桌面卡片风格", "添加到桌面",
+                "深浅色", "课表字号", "显示非本周课程", "桌面卡片样式", "桌面卡片风格", "添加到桌面",
                 "导出 / 导入数据", "导出为系统日历（.ics）", "防截屏 / 隐藏最近任务预览",
                 "隐私与已保存凭据", "检查新版本", "每次打开自动检查更新", "清除全部本地数据"
         };
@@ -60,6 +60,16 @@ public class SettingsStructureTest {
         for (int i = 0; i < 8; i++) {
             assertTrue("Missing dark widget card drawable wg_card_d" + i + ".xml",
                     Files.exists(resDrawable.resolve("wg_card_d" + i + ".xml")));
+        }
+        Path resLayout = resolveMainDir().resolve("res/layout");
+        String[] widgetLayouts = {
+                "widget_timeline_tall.xml", "widget_timeline_short.xml",
+                "widget_ring_tall.xml", "widget_ring_short.xml",
+                "widget_glass_tall.xml", "widget_glass_short.xml",
+                "widget_ticket_tall.xml", "widget_ticket_short.xml"
+        };
+        for (String wl : widgetLayouts) {
+            assertTrue("Missing widget layout " + wl, Files.exists(resLayout.resolve(wl)));
         }
         assertTrue("WidgetProvider must never call setGravity via RemoteViews",
                 !readSrc("WidgetProvider.java").contains("\"setGravity\""));

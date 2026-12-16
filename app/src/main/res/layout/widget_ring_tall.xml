@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 方案 5 · 瑞士极简圆环卡（4×2 高卡） -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/wg_surface_light">
+
+    <LinearLayout
+        android:id="@+id/w_body"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingLeft="18dp"
+        android:paddingRight="18dp"
+        android:paddingTop="16dp"
+        android:paddingBottom="16dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/w_pill"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:textSize="11.5sp"
+                android:textStyle="bold"
+                android:textColor="#646B76"
+                android:includeFontPadding="false"
+                android:text="● 正在上课 · 10:05 下课" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:id="@+id/w_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:fontFeatureSettings="tnum"
+                    android:textSize="22sp"
+                    android:textStyle="bold"
+                    android:textColor="#14161A"
+                    android:includeFontPadding="false"
+                    android:text="高等数学" />
+
+                <TextView
+                    android:id="@+id/w_sub"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:fontFeatureSettings="tnum"
+                    android:textSize="12.5sp"
+                    android:textColor="#646B76"
+                    android:includeFontPadding="false"
+                    android:text="教三-201 · 1-2 节" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/w_next"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:textSize="11.5sp"
+                android:textColor="#949BA6"
+                android:includeFontPadding="false"
+                android:text="下节 10:25 大学英语 · 外语楼-105" />
+        </LinearLayout>
+
+        <ImageView
+            android:id="@+id/w_ring"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:layout_marginLeft="12dp"
+            android:scaleType="fitCenter"
+            android:contentDescription="课程进度环" />
+    </LinearLayout>
+</FrameLayout>

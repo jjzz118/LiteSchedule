@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 方案 4 · 全宽今日视觉时间轨（4×2 高卡） -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/wg_surface_light">
+
+    <LinearLayout
+        android:id="@+id/w_body"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingLeft="18dp"
+        android:paddingRight="18dp"
+        android:paddingTop="15dp"
+        android:paddingBottom="15dp">
+
+        <!-- 顶部：左侧课程大字+教室，右侧短状态标 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="top">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/w_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:fontFeatureSettings="tnum"
+                    android:textSize="21sp"
+                    android:textStyle="bold"
+                    android:textColor="#14161A"
+                    android:includeFontPadding="false"
+                    android:text="高等数学" />
+
+                <TextView
+                    android:id="@+id/w_sub"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:fontFeatureSettings="tnum"
+                    android:textSize="12sp"
+                    android:textColor="#646B76"
+                    android:includeFontPadding="false"
+                    android:text="教三-201 · 10:05 下课" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/w_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingLeft="8dp"
+                android:paddingTop="3dp"
+                android:maxLines="1"
+                android:fontFeatureSettings="tnum"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:textColor="#D33A3A"
+                android:includeFontPadding="false"
+                android:text="● 剩 35 分" />
+        </LinearLayout>
+
+        <!-- 中部弹性区：高清 Canvas 今日课程时间轨道 + 刻度 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:gravity="center_vertical">
+
+            <ImageView
+                android:id="@+id/w_timeline"
+                android:layout_width="match_parent"
+                android:layout_height="16dp"
+                android:scaleType="fitXY"
+                android:contentDescription="今日课程时间轨" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/w_t0"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="start"
+                    android:fontFeatureSettings="tnum"
+                    android:textSize="10sp"
+                    android:textColor="#949BA6"
+                    android:includeFontPadding="false"
+                    android:text="08:00" />
+
+                <TextView
+                    android:id="@+id/w_t1"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:fontFeatureSettings="tnum"
+                    android:textSize="10sp"
+                    android:textColor="#949BA6"
+                    android:includeFontPadding="false"
+                    android:text="12:00" />
+
+                <TextView
+                    android:id="@+id/w_t2"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:fontFeatureSettings="tnum"
+                    android:textSize="10sp"
+                    android:textColor="#949BA6"
+                    android:includeFontPadding="false"
+                    android:text="16:00" />
+
+                <TextView
+                    android:id="@+id/w_t3"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="end"
+                    android:fontFeatureSettings="tnum"
+                    android:textSize="10sp"
+                    android:textColor="#949BA6"
+                    android:includeFontPadding="false"
+                    android:text="20:00" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 底部下节课预告 -->
+        <TextView
+            android:id="@+id/w_next"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:fontFeatureSettings="tnum"
+            android:textSize="12sp"
+            android:textColor="#646B76"
+            android:includeFontPadding="false"
+            android:text="下节 10:25 大学英语 · 外语楼-105" />
+    </LinearLayout>
+</FrameLayout>

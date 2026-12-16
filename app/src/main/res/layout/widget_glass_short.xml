@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 方案 6 · 半透液态玻璃风（4×1 矮卡） -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/wg_glass_light">
+
+    <LinearLayout
+        android:id="@+id/w_body"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingLeft="18dp"
+        android:paddingRight="16dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="10dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/w_pill"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:textSize="11.5sp"
+                android:textStyle="bold"
+                android:textColor="#2C5FCE"
+                android:includeFontPadding="false"
+                android:text="15 分钟后出发 · 08:30" />
+
+            <TextView
+                android:id="@+id/w_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:textSize="19sp"
+                android:textStyle="bold"
+                android:textColor="#14161A"
+                android:includeFontPadding="false"
+                android:text="教三-201 · 高等数学" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/w_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingLeft="10dp"
+            android:maxLines="1"
+            android:fontFeatureSettings="tnum"
+            android:textSize="11.5sp"
+            android:textStyle="bold"
+            android:textColor="#3A4454"
+            android:includeFontPadding="false"
+            android:text="1-2 节 ›" />
+    </LinearLayout>
+</FrameLayout>

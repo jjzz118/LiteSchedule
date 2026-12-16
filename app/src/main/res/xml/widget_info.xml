@@ -9,8 +9,8 @@
     android:targetCellWidth="4"
     android:targetCellHeight="2"
     android:updatePeriodMillis="1800000"
-    android:initialLayout="@layout/widget_card"
-    android:previewLayout="@layout/widget_card_tall"
+    android:initialLayout="@layout/widget_timeline_short"
+    android:previewLayout="@layout/widget_timeline_tall"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen"
     android:description="@string/widget_desc" />

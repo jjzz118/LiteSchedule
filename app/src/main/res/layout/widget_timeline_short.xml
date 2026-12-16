@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 方案 4 · 全宽时间轨（4×1 矮卡自动极简化） -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/wg_surface_light">
+
+    <LinearLayout
+        android:id="@+id/w_body"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingLeft="18dp"
+        android:paddingRight="16dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="10dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/w_pill"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:textSize="11.5sp"
+                android:textStyle="bold"
+                android:textColor="#3B6FE0"
+                android:includeFontPadding="false"
+                android:text="15 分钟后出发 · 08:30" />
+
+            <TextView
+                android:id="@+id/w_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:textSize="19sp"
+                android:textStyle="bold"
+                android:textColor="#14161A"
+                android:includeFontPadding="false"
+                android:text="教三-201 · 高等数学" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/w_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="10dp"
+            android:paddingLeft="10dp"
+            android:paddingRight="10dp"
+            android:paddingTop="5dp"
+            android:paddingBottom="5dp"
+            android:background="@drawable/wg_badge_light"
+            android:maxLines="1"
+            android:fontFeatureSettings="tnum"
+            android:textSize="11.5sp"
+            android:textStyle="bold"
+            android:textColor="#3B6FE0"
+            android:includeFontPadding="false"
+            android:text="1-2 节" />
+    </LinearLayout>
+</FrameLayout>

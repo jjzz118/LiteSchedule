@@ -1592,9 +1592,10 @@ public class MainActivity extends Activity {
             col.addView(cb, cblp);
         }
 
-        // 双缓冲原地翻周容器：2 张 WeekView 常驻复用，拖拽时 1:1 同步拉出相邻周，松手硬件层滑到位，
-        // 全程不销毁、不重建页面，彻底消除翻周卡顿。
+        // 双缓冲原地翻周容器：2 张 WeekView 常驻复用，严格边缘拼接（零重合、零半透明残影），
+        // 全程不销毁、不重建页面，同时保持轻快 44dp / 轻甩翻周手感不变。
         final FrameLayout grid = new FrameLayout(this);
+        grid.setClipChildren(true);
         LinearLayout.LayoutParams glp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         glp.topMargin = Ui.dp(10);
         col.addView(grid, glp);
@@ -1663,17 +1664,22 @@ public class MainActivity extends Activity {
                 int target = viewWeek + dir;
                 boolean valid = target >= 1 && target <= S.totalWeeks;
                 float tx = valid ? (dx * 0.65f) : (dx * 0.22f);
-                float maxDrag = Math.max(Ui.dp(110), w * 0.36f);
-                if (tx > maxDrag) tx = maxDrag;
-                if (tx < -maxDrag) tx = -maxDrag;
+                if (tx > w) tx = w;
+                if (tx < -w) tx = -w;
+                act.setAlpha(1f);
                 act.setTranslationX(tx);
-                act.setAlpha(1f - Math.min(0.16f, Math.abs(tx) / Math.max(1f, w)));
-                // 静默预加载相邻周缓存，松手瞬间零延迟直接滑入
-                if (valid && bufWeek[0] != target) {
-                    buf.setWeek(target);
-                    buf.setCompareFreeSlots(compareProfile != null
-                            ? ScheduleCompare.findCommonFree(S, compareProfile, target) : null);
-                    bufWeek[0] = target;
+                if (valid) {
+                    if (bufWeek[0] != target) {
+                        buf.setWeek(target);
+                        buf.setCompareFreeSlots(compareProfile != null
+                                ? ScheduleCompare.findCommonFree(S, compareProfile, target) : null);
+                        bufWeek[0] = target;
+                    }
+                    buf.setAlpha(1f);
+                    buf.setTranslationX(dir > 0 ? (tx + w) : (tx - w));
+                    if (buf.getVisibility() != View.VISIBLE) buf.setVisibility(View.VISIBLE);
+                } else {
+                    buf.setVisibility(View.INVISIBLE);
                 }
             }
 
@@ -1691,20 +1697,22 @@ public class MainActivity extends Activity {
                                 ? ScheduleCompare.findCommonFree(S, compareProfile, target) : null);
                         bufWeek[0] = target;
                     }
-                    float shift = Math.max(w * 0.16f, Math.abs(act.getTranslationX()) + Ui.dp(36));
-                    buf.setAlpha(0f);
-                    buf.setTranslationX(delta > 0 ? shift : -shift);
+                    float actStart = act.getTranslationX();
+                    buf.setAlpha(1f);
+                    buf.setTranslationX(delta > 0 ? (actStart + w) : (actStart - w));
                     buf.setVisibility(View.VISIBLE);
                     viewWeek = target;
                     pendingTarget[0] = target;
                     settling[0] = true;
                     updateChrome.run();
+                    float remain = Math.abs(buf.getTranslationX());
+                    long dur = Math.max(150L, Math.min(230L, Math.round(230f * (remain / Math.max(1f, w)))));
                     act.animate().cancel();
                     buf.animate().cancel();
-                    act.animate().translationX(delta > 0 ? -shift : shift).alpha(0f)
-                            .setDuration(210L).setInterpolator(Fx.EASE).withLayer().start();
-                    buf.animate().translationX(0f).alpha(1f)
-                            .setDuration(210L).setInterpolator(Fx.EASE).withLayer()
+                    act.animate().translationX(delta > 0 ? -w : w)
+                            .setDuration(dur).setInterpolator(Fx.EASE).withLayer().start();
+                    buf.animate().translationX(0f)
+                            .setDuration(dur).setInterpolator(Fx.EASE).withLayer()
                             .withEndAction(new Runnable() {
                                 public void run() {
                                     if (mySerial != animSerial[0]) return;
@@ -1722,12 +1730,19 @@ public class MainActivity extends Activity {
                     settling[0] = true;
                     pendingTarget[0] = -1;
                     act.animate().cancel();
-                    act.animate().translationX(0f).alpha(1f)
+                    buf.animate().cancel();
+                    if (buf.getVisibility() == View.VISIBLE) {
+                        float bufEnd = act.getTranslationX() < 0f ? w : -w;
+                        buf.animate().translationX(bufEnd)
+                                .setDuration(180L).setInterpolator(Fx.EASE).withLayer().start();
+                    }
+                    act.animate().translationX(0f)
                             .setDuration(180L).setInterpolator(Fx.EASE).withLayer()
                             .withEndAction(new Runnable() {
                                 public void run() {
                                     if (mySerial != animSerial[0]) return;
                                     buf.setVisibility(View.INVISIBLE);
+                                    buf.setTranslationX(0f);
                                     bufWeek[0] = -1;
                                     settling[0] = false;
                                 }
@@ -1758,13 +1773,12 @@ public class MainActivity extends Activity {
                 final WeekView buf = pair[1 - curIdx[0]];
                 float w = grid.getWidth() > 0 ? grid.getWidth()
                         : getResources().getDisplayMetrics().widthPixels;
-                float shift = w * 0.16f;
                 final int mySerial = ++animSerial[0];
                 buf.setWeek(target);
                 buf.setCompareFreeSlots(compareProfile != null
                         ? ScheduleCompare.findCommonFree(S, compareProfile, target) : null);
-                buf.setAlpha(0f);
-                buf.setTranslationX(dir > 0 ? shift : -shift);
+                buf.setAlpha(1f);
+                buf.setTranslationX(dir > 0 ? w : -w);
                 buf.setVisibility(View.VISIBLE);
                 viewWeek = target;
                 pendingTarget[0] = target;
@@ -1772,10 +1786,10 @@ public class MainActivity extends Activity {
                 updateChrome.run();
                 act.animate().cancel();
                 buf.animate().cancel();
-                act.animate().translationX(dir > 0 ? -shift : shift).alpha(0f)
-                        .setDuration(210L).setInterpolator(Fx.EASE).withLayer().start();
-                buf.animate().translationX(0f).alpha(1f)
-                        .setDuration(210L).setInterpolator(Fx.EASE).withLayer()
+                act.animate().translationX(dir > 0 ? -w : w)
+                        .setDuration(220L).setInterpolator(Fx.EASE).withLayer().start();
+                buf.animate().translationX(0f)
+                        .setDuration(220L).setInterpolator(Fx.EASE).withLayer()
                         .withEndAction(new Runnable() {
                             public void run() {
                                 if (mySerial != animSerial[0]) return;
@@ -2124,6 +2138,17 @@ public class MainActivity extends Activity {
                                 S.showGhostCourses ? "已开启 · 浅灰" : "已关闭", false, true));
                     }
                 }, ghostVal));
+        cLook.addView(sep());
+        cLook.addView(choiceRow("桌面卡片样式", Widget.STYLE_NAMES,
+                new int[]{Widget.STYLE_TIMELINE, Widget.STYLE_RING, Widget.STYLE_GLASS, Widget.STYLE_TICKET},
+                Widget.clampStyle(S.widgetStyle), new Pick() {
+                    public void on(int v) {
+                        S.widgetStyle = Widget.clampStyle(v);
+                        S.save();
+                        WidgetProvider.refresh(MainActivity.this);
+                        toast("已切换桌面卡片样式：" + Widget.STYLE_NAMES[S.widgetStyle]);
+                    }
+                }));
         cLook.addView(sep());
         cLook.addView(choiceRow("桌面卡片风格", new String[]{"紧凑", "标准", "舒展"},
                 new int[]{0, 1, 2}, currentWidgetPreset(), new Pick() {

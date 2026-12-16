@@ -157,75 +157,271 @@ public class WidgetProvider extends AppWidgetProvider {
                 /* 有些桌面不给尺寸信息，按默认排版 */
             }
 
-            // 高卡片用三行铺满的布局，矮卡片用紧凑布局；字号、留白、位置、对齐、分隔线、底栏都按设置算
             Widget.Plan pl = Widget.plan(h, w, s.widgetSize, s.widgetPad, s.widgetVPos, s.widgetAlign,
                     s.widgetDiv, s.widgetNext);
-            RemoteViews rv = new RemoteViews(c.getPackageName(),
-                    pl.tall ? R.layout.widget_card_tall : R.layout.widget_card);
-
-            String pill = st.pill == null ? "" : st.pill;
-            if (st.live && pill.length() > 0) pill = "● " + pill;
-            String title = st.title == null ? "" : st.title;
-            String next = st.next == null ? "" : st.next;
-            rv.setTextViewText(R.id.w_pill, pill);
-            rv.setTextViewText(R.id.w_title, title);
-            rv.setTextViewText(R.id.w_next, next);
-            // 左侧色条并进了卡片底色里，换颜色就是换整张底图
-            rv.setInt(R.id.w_root, "setBackgroundResource", cardRes(st.accent, dk));
-            // 文字色 / 分隔线走运行时设置：布局里那套是浅色写死的
-            rv.setTextColor(R.id.w_title, dk ? 0xFFF2F4F7 : 0xFF14161A);
-            rv.setTextColor(R.id.w_next, dk ? 0xFF9AA0A8 : 0xFF6B7280);
-            rv.setInt(R.id.w_div, "setBackgroundColor", dk ? 0xFF252A31 : 0xFFEAECEF);
-            // 标签只留 1dp 极细描边、完全透明底色，与左上角课程柔光自然融合不突兀
-            int pillColor = st.live
-                    ? (dk ? 0xFFFF8A8A : 0xFFC22F2F)
-                    : (dk ? 0xFF9AA0A8 : 0xFF6E767F);
-            rv.setTextColor(R.id.w_pill, pillColor);
-            rv.setInt(R.id.w_pill, "setBackgroundResource", st.live
-                    ? (dk ? R.drawable.wg_pill_line_live_d : R.drawable.wg_pill_line_live)
-                    : (dk ? R.drawable.wg_pill_line_d : R.drawable.wg_pill_line));
-            boolean showProg = st.live && pl.tall;
-            if (showProg) rv.setProgressBar(R.id.w_prog, 100, st.pct, false);
-            rv.setViewVisibility(R.id.w_prog, showProg ? View.VISIBLE : View.GONE);
-            rv.setOnClickPendingIntent(R.id.w_root, openApp(c));
-
-            rv.setViewPadding(R.id.w_body,
-                    dp(c, pl.padH), dp(c, pl.padTop),
-                    dp(c, Math.max(10, pl.padH - 2)), dp(c, pl.padBottom));
-            if (pl.tall) {
-                rv.setViewPadding(R.id.w_top, 0, dp(c, pl.topPadTop), 0, dp(c, pl.topPadBottom));
-            }
-
-            int avail = Math.max(60, w - pl.padH - Math.max(10, pl.padH - 2) - 6);
-            float titleSp = fit(c, title, pl.titleSp, avail, true);
-            float pillSp = fit(c, pill, pl.pillSp, avail, true);
-            float nextSp = fit(c, next, pl.nextSp, avail, false);
-
-            rv.setTextViewTextSize(R.id.w_title, TypedValue.COMPLEX_UNIT_SP, titleSp);
-            rv.setTextViewTextSize(R.id.w_pill, TypedValue.COMPLEX_UNIT_SP, pillSp);
-            rv.setTextViewTextSize(R.id.w_next, TypedValue.COMPLEX_UNIT_SP, nextSp);
-
-            int nextLeft = 0;
-            if (pl.align == 1) {
-                int availPx = Math.round(avail * c.getResources().getDisplayMetrics().density);
-                rv.setViewPadding(R.id.w_title,
-                        Math.max(0, (availPx - textPx(c, title, titleSp, true)) / 2), 0, 0, 0);
-                nextLeft = Math.max(0, (availPx - textPx(c, next, nextSp, false)) / 2);
+            int style = Widget.clampStyle(s.widgetStyle);
+            RemoteViews rv;
+            if (style == Widget.STYLE_RING) {
+                rv = buildRing(c, st, pl, dk);
+            } else if (style == Widget.STYLE_GLASS) {
+                rv = buildGlass(c, st, pl, dk);
+            } else if (style == Widget.STYLE_TICKET) {
+                rv = buildTicket(c, st, pl, dk);
             } else {
-                rv.setViewPadding(R.id.w_title, 0, 0, 0, 0);
+                rv = buildTimeline(c, st, pl, dk, w);
             }
-            rv.setViewPadding(R.id.w_next, nextLeft,
-                    dp(c, pl.divPadTop), 0, dp(c, pl.nextPadBottom));
-
-            boolean showNext = pl.showNext && next.length() > 0;
-            rv.setViewVisibility(R.id.w_div, (showNext && !pl.hideDiv) ? View.VISIBLE : View.GONE);
-            rv.setViewVisibility(R.id.w_next, showNext ? View.VISIBLE : View.GONE);
-            rv.setViewVisibility(R.id.w_pill,
-                    (pl.showPill && pill.length() > 0) ? View.VISIBLE : View.GONE);
+            rv.setOnClickPendingIntent(R.id.w_root, openApp(c));
             m.updateAppWidget(id, rv);
         } catch (Throwable t) {
             /* 忽略：单个卡片画失败不影响其它卡片 */
         }
+    }
+
+    /** 方案 4：全宽今日视觉时间轨（4×2 高卡带 Canvas 节奏轨，4×1 矮卡自动极简化） */
+    private static RemoteViews buildTimeline(Context c, Widget.State st, Widget.Plan pl, boolean dk, int wDp) {
+        int c1 = dk ? 0xFFF2F4F7 : 0xFF14161A;
+        int c2 = dk ? 0xFF9AA0A8 : 0xFF646B76;
+        int c3 = dk ? 0xFF6E7682 : 0xFF949BA6;
+        int accent = Theme.accent();
+        int liveCol = dk ? 0xFFFF8A8A : 0xFFD33A3A;
+        float fontScale = Math.max(0.85f, Math.min(1.20f, pl.titleSp / 28f));
+
+        if (pl.tall) {
+            RemoteViews rv = new RemoteViews(c.getPackageName(), R.layout.widget_timeline_tall);
+            rv.setInt(R.id.w_root, "setBackgroundResource",
+                    dk ? R.drawable.wg_surface_dark : R.drawable.wg_surface_light);
+            rv.setViewPadding(R.id.w_body, dp(c, pl.padH), dp(c, pl.padTop),
+                    dp(c, pl.padH), dp(c, pl.padBottom));
+
+            String badge = st.live ? ("● " + st.badge) : st.badge;
+            rv.setTextViewText(R.id.w_title, st.title);
+            rv.setTextViewText(R.id.w_sub, st.sub);
+            rv.setTextViewText(R.id.w_badge, badge);
+            rv.setTextViewText(R.id.w_next, st.next);
+
+            rv.setTextColor(R.id.w_title, c1);
+            rv.setTextColor(R.id.w_sub, c2);
+            rv.setTextColor(R.id.w_badge, st.live ? liveCol : accent);
+            rv.setTextColor(R.id.w_next, c2);
+            rv.setTextColor(R.id.w_t0, c3);
+            rv.setTextColor(R.id.w_t1, c3);
+            rv.setTextColor(R.id.w_t2, c3);
+            rv.setTextColor(R.id.w_t3, c3);
+
+            rv.setTextViewTextSize(R.id.w_title, TypedValue.COMPLEX_UNIT_SP, 21f * fontScale);
+            rv.setTextViewTextSize(R.id.w_sub, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale);
+            rv.setTextViewTextSize(R.id.w_badge, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale);
+            rv.setTextViewTextSize(R.id.w_next, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale);
+
+            int trackDp = Math.max(200, wDp - pl.padH * 2);
+            rv.setImageViewBitmap(R.id.w_timeline, WidgetGraphics.drawTimeline(c, st, dk, trackDp));
+            return rv;
+        }
+
+        RemoteViews rv = new RemoteViews(c.getPackageName(), R.layout.widget_timeline_short);
+        rv.setInt(R.id.w_root, "setBackgroundResource",
+                dk ? R.drawable.wg_surface_dark : R.drawable.wg_surface_light);
+        rv.setViewPadding(R.id.w_body, dp(c, pl.padH), dp(c, pl.padTop),
+                dp(c, Math.max(12, pl.padH - 2)), dp(c, pl.padBottom));
+
+        rv.setTextViewText(R.id.w_pill, st.live ? ("● " + st.pill) : st.pill);
+        rv.setTextViewText(R.id.w_title, shortHeadline(st));
+        String tag = st.periodText.length() > 0 ? st.periodText : st.badge;
+        rv.setTextViewText(R.id.w_badge, tag);
+        rv.setTextColor(R.id.w_pill, st.live ? liveCol : accent);
+        rv.setTextColor(R.id.w_title, c1);
+        rv.setTextColor(R.id.w_badge, st.live ? liveCol : accent);
+        rv.setInt(R.id.w_badge, "setBackgroundResource",
+                dk ? R.drawable.wg_badge_dark : R.drawable.wg_badge_light);
+        rv.setViewVisibility(R.id.w_badge, tag.length() > 0 ? View.VISIBLE : View.GONE);
+        return rv;
+    }
+
+    /** 方案 5：瑞士极简圆环卡（零分割线 + 高清 Canvas 进度/倒计时环） */
+    private static RemoteViews buildRing(Context c, Widget.State st, Widget.Plan pl, boolean dk) {
+        int c1 = dk ? 0xFFF2F4F7 : 0xFF14161A;
+        int c2 = dk ? 0xFF9AA0A8 : 0xFF646B76;
+        int c3 = dk ? 0xFF6E7682 : 0xFF949BA6;
+        int accent = Theme.accent();
+        int liveCol = dk ? 0xFFFF8A8A : 0xFFD33A3A;
+        float fontScale = Math.max(0.85f, Math.min(1.20f, pl.titleSp / 28f));
+
+        if (pl.tall) {
+            RemoteViews rv = new RemoteViews(c.getPackageName(), R.layout.widget_ring_tall);
+            rv.setInt(R.id.w_root, "setBackgroundResource",
+                    dk ? R.drawable.wg_surface_dark : R.drawable.wg_surface_light);
+            rv.setViewPadding(R.id.w_body, dp(c, pl.padH), dp(c, pl.padTop),
+                    dp(c, pl.padH), dp(c, pl.padBottom));
+
+            String dot = (st.live || st.rush) ? "● " : "";
+            rv.setTextViewText(R.id.w_pill, dot + st.pill);
+            rv.setTextViewText(R.id.w_title, st.title);
+            rv.setTextViewText(R.id.w_sub, st.room.length() > 0 && st.periodText.length() > 0
+                    ? (st.room + "  ·  " + st.periodText) : st.sub);
+            rv.setTextViewText(R.id.w_next, st.next);
+
+            rv.setTextColor(R.id.w_pill, st.live ? liveCol : (st.rush ? accent : c2));
+            rv.setTextColor(R.id.w_title, c1);
+            rv.setTextColor(R.id.w_sub, c2);
+            rv.setTextColor(R.id.w_next, c3);
+
+            rv.setTextViewTextSize(R.id.w_title, TypedValue.COMPLEX_UNIT_SP, 22f * fontScale);
+            rv.setTextViewTextSize(R.id.w_sub, TypedValue.COMPLEX_UNIT_SP, 12.5f * fontScale);
+            rv.setTextViewTextSize(R.id.w_next, TypedValue.COMPLEX_UNIT_SP, 11.5f * fontScale);
+
+            rv.setImageViewBitmap(R.id.w_ring, WidgetGraphics.drawRing(c, st, dk, 64, false));
+            return rv;
+        }
+
+        RemoteViews rv = new RemoteViews(c.getPackageName(), R.layout.widget_ring_short);
+        rv.setInt(R.id.w_root, "setBackgroundResource",
+                dk ? R.drawable.wg_surface_dark : R.drawable.wg_surface_light);
+        rv.setViewPadding(R.id.w_body, dp(c, pl.padH), dp(c, pl.padTop),
+                dp(c, Math.max(12, pl.padH - 2)), dp(c, pl.padBottom));
+
+        rv.setTextViewText(R.id.w_pill, ((st.live || st.rush) ? "● " : "") + st.pill);
+        rv.setTextViewText(R.id.w_title, shortHeadline(st));
+        rv.setTextColor(R.id.w_pill, st.live ? liveCol : (st.rush ? accent : c2));
+        rv.setTextColor(R.id.w_title, c1);
+        rv.setImageViewBitmap(R.id.w_ring, WidgetGraphics.drawRing(c, st, dk, 46, true));
+        return rv;
+    }
+
+    /** 方案 6：半透液态玻璃风（壁纸透出，不遮挡桌面美图） */
+    private static RemoteViews buildGlass(Context c, Widget.State st, Widget.Plan pl, boolean dk) {
+        int c1 = dk ? 0xFFF2F4F7 : 0xFF14161A;
+        int c2 = dk ? 0xFFCFD6E0 : 0xFF333D4D;
+        int c3 = dk ? 0xFFB8C2D0 : 0xFF424D5E;
+        int accent = dk ? 0xFF82ABFF : 0xFF2C5FCE;
+        int liveCol = dk ? 0xFFFF8A8A : 0xFFC22F2F;
+        float fontScale = Math.max(0.85f, Math.min(1.20f, pl.titleSp / 28f));
+
+        if (pl.tall) {
+            RemoteViews rv = new RemoteViews(c.getPackageName(), R.layout.widget_glass_tall);
+            rv.setInt(R.id.w_root, "setBackgroundResource",
+                    dk ? R.drawable.wg_glass_dark : R.drawable.wg_glass_light);
+            rv.setViewPadding(R.id.w_body, dp(c, pl.padH), dp(c, pl.padTop),
+                    dp(c, pl.padH), dp(c, pl.padBottom));
+
+            rv.setTextViewText(R.id.w_pill, st.live ? ("● 正在上课 · " + st.badge) : st.pill);
+            rv.setTextViewText(R.id.w_badge, st.weekDay);
+            rv.setTextViewText(R.id.w_title, st.title);
+            rv.setTextViewText(R.id.w_sub, st.sub);
+            rv.setTextViewText(R.id.w_next, st.next);
+
+            rv.setTextColor(R.id.w_pill, st.live ? liveCol : accent);
+            rv.setTextColor(R.id.w_badge, c3);
+            rv.setTextColor(R.id.w_title, c1);
+            rv.setTextColor(R.id.w_sub, c2);
+            rv.setTextColor(R.id.w_next, c3);
+
+            rv.setTextViewTextSize(R.id.w_title, TypedValue.COMPLEX_UNIT_SP, 23f * fontScale);
+            rv.setTextViewTextSize(R.id.w_sub, TypedValue.COMPLEX_UNIT_SP, 12.5f * fontScale);
+
+            boolean showProg = st.live;
+            rv.setViewVisibility(R.id.w_prog_l, (showProg && !dk) ? View.VISIBLE : View.GONE);
+            rv.setViewVisibility(R.id.w_prog_d, (showProg && dk) ? View.VISIBLE : View.GONE);
+            if (showProg) {
+                rv.setProgressBar(dk ? R.id.w_prog_d : R.id.w_prog_l, 100, st.pct, false);
+            }
+            return rv;
+        }
+
+        RemoteViews rv = new RemoteViews(c.getPackageName(), R.layout.widget_glass_short);
+        rv.setInt(R.id.w_root, "setBackgroundResource",
+                dk ? R.drawable.wg_glass_dark : R.drawable.wg_glass_light);
+        rv.setViewPadding(R.id.w_body, dp(c, pl.padH), dp(c, pl.padTop),
+                dp(c, Math.max(12, pl.padH - 2)), dp(c, pl.padBottom));
+
+        rv.setTextViewText(R.id.w_pill, st.live ? ("● " + st.pill) : st.pill);
+        rv.setTextViewText(R.id.w_title, shortHeadline(st));
+        String right = st.periodText.length() > 0 ? (st.periodText + " ›") : (st.badge + " ›");
+        rv.setTextViewText(R.id.w_badge, right);
+        rv.setTextColor(R.id.w_pill, st.live ? liveCol : accent);
+        rv.setTextColor(R.id.w_title, c1);
+        rv.setTextColor(R.id.w_badge, c3);
+        return rv;
+    }
+
+    /** 方案 7：登机牌票根风（起止时间航线 + 虚线撕票 + 教室大字） */
+    private static RemoteViews buildTicket(Context c, Widget.State st, Widget.Plan pl, boolean dk) {
+        int c1 = dk ? 0xFFF2F4F7 : 0xFF14161A;
+        int c2 = dk ? 0xFF9AA0A8 : 0xFF646B76;
+        int c3 = dk ? 0xFF6E7682 : 0xFF949BA6;
+        int accent = Theme.accent();
+        int liveCol = dk ? 0xFFFF8A8A : 0xFFD33A3A;
+        boolean hasClass = st.startClock.length() > 0 && !st.startClock.startsWith("--");
+
+        if (pl.tall) {
+            RemoteViews rv = new RemoteViews(c.getPackageName(), R.layout.widget_ticket_tall);
+            rv.setInt(R.id.w_root, "setBackgroundResource",
+                    dk ? R.drawable.wg_surface_dark : R.drawable.wg_surface_light);
+            rv.setInt(R.id.w_dash, "setBackgroundResource",
+                    dk ? R.drawable.wg_dash_dark : R.drawable.wg_dash_light);
+            rv.setViewPadding(R.id.w_body, dp(c, pl.padH), dp(c, pl.padTop),
+                    dp(c, pl.padH), dp(c, pl.padBottom));
+
+            rv.setTextViewText(R.id.w_start, st.startClock);
+            rv.setTextViewText(R.id.w_end, st.endClock);
+            rv.setTextViewText(R.id.w_badge, st.badge);
+            rv.setProgressBar(R.id.w_prog, 100, (st.live || st.rush) ? st.pct : 0, false);
+
+            String roomLbl = hasClass
+                    ? ("教室" + (st.periodText.length() > 0 ? (" · " + st.periodText) : ""))
+                    : st.weekDay;
+            String roomMain = hasClass
+                    ? (st.room.length() > 0 ? st.room : st.title)
+                    : st.title;
+            String rightLbl = hasClass ? "课程" : "提示";
+            String rightVal = hasClass ? st.courseName : st.next;
+
+            rv.setTextViewText(R.id.w_room_lbl, roomLbl);
+            rv.setTextViewText(R.id.w_room, roomMain);
+            rv.setTextViewText(R.id.w_course_lbl, rightLbl);
+            rv.setTextViewText(R.id.w_title, rightVal);
+
+            rv.setTextColor(R.id.w_start, c1);
+            rv.setTextColor(R.id.w_end, c1);
+            rv.setTextColor(R.id.w_start_lbl, c3);
+            rv.setTextColor(R.id.w_end_lbl, c3);
+            rv.setTextColor(R.id.w_badge, st.live ? liveCol : accent);
+            rv.setTextColor(R.id.w_room_lbl, c3);
+            rv.setTextColor(R.id.w_room, c1);
+            rv.setTextColor(R.id.w_course_lbl, c3);
+            rv.setTextColor(R.id.w_title, hasClass ? c1 : c2);
+            return rv;
+        }
+
+        RemoteViews rv = new RemoteViews(c.getPackageName(), R.layout.widget_ticket_short);
+        rv.setInt(R.id.w_root, "setBackgroundResource",
+                dk ? R.drawable.wg_surface_dark : R.drawable.wg_surface_light);
+        rv.setInt(R.id.w_div, "setBackgroundColor", dk ? 0xFF2B313C : 0xFFE4E8EF);
+        rv.setViewPadding(R.id.w_body, dp(c, pl.padH), dp(c, pl.padTop),
+                dp(c, pl.padH), dp(c, pl.padBottom));
+
+        rv.setTextViewText(R.id.w_start, hasClass ? st.startClock : "今日");
+        rv.setTextViewText(R.id.w_badge, st.badge);
+        rv.setTextViewText(R.id.w_room, hasClass && st.room.length() > 0 ? st.room : st.title);
+        rv.setTextViewText(R.id.w_title, hasClass
+                ? (st.courseName + (st.periodText.length() > 0 ? (" · " + st.periodText) : ""))
+                : st.next);
+
+        rv.setTextColor(R.id.w_start, st.live ? liveCol : accent);
+        rv.setTextColor(R.id.w_badge, c3);
+        rv.setTextColor(R.id.w_room, c1);
+        rv.setTextColor(R.id.w_title, c2);
+        return rv;
+    }
+
+    /** 4×1 矮卡主标题：课前 30 分钟内优先突出「教室 · 课程」，其余展示课程名 */
+    private static String shortHeadline(Widget.State st) {
+        if (st.rush && st.room.length() > 0) {
+            return st.room + " · " + st.courseName;
+        }
+        if (st.live && st.room.length() > 0) {
+            return st.title + " · " + st.room;
+        }
+        return st.title;
     }
 
     /**
