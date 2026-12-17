@@ -98,6 +98,65 @@ public class Fx {
     }
 
     /**
+     * 空间层级缩放转场（今日 ↔ 周课表）：
+     * - zoomOut = true（今日 → 周课表，视角拉远）：旧页顺势缩小淡出，新页从 1.07x 轻落到 1.0x 并淡入；
+     * - zoomOut = false（周课表 → 今日，视角拉近）：旧页顺势放大淡出，新页从 0.93x 轻展到 1.0x 并淡入。
+     */
+    public static void zoomSwap(final View old, final View nv, final boolean zoomOut, final Runnable end) {
+        if (nv == null) {
+            if (end != null) end.run();
+            return;
+        }
+        final float inStart = zoomOut ? 1.07f : 0.93f;
+        final float outEnd = zoomOut ? 0.88f : 1.12f;
+        nv.setAlpha(0f);
+        nv.setScaleX(inStart);
+        nv.setScaleY(inStart);
+        afterLayout(nv, 0L, new Runnable() {
+            public void run() {
+                if (old != null) {
+                    old.animate().cancel();
+                    old.animate()
+                            .scaleX(outEnd).scaleY(outEnd)
+                            .alpha(0f)
+                            .setDuration(200L)
+                            .setInterpolator(EASE)
+                            .withLayer()
+                            .withEndAction(new Runnable() {
+                                public void run() {
+                                    old.setScaleX(1f);
+                                    old.setScaleY(1f);
+                                    old.setAlpha(1f);
+                                    if (end != null) end.run();
+                                }
+                            }).start();
+                } else if (end != null) {
+                    end.run();
+                }
+                nv.animate()
+                        .scaleX(1f).scaleY(1f)
+                        .alpha(1f)
+                        .setDuration(230L)
+                        .setInterpolator(EASE)
+                        .withLayer()
+                        .start();
+            }
+        }, new Runnable() {
+            public void run() {
+                nv.setAlpha(1f);
+                nv.setScaleX(1f);
+                nv.setScaleY(1f);
+                if (old != null) {
+                    old.setScaleX(1f);
+                    old.setScaleY(1f);
+                    old.setAlpha(1f);
+                }
+                if (end != null) end.run();
+            }
+        });
+    }
+
+    /**
      * 跨页推拉：旧页按方向滑出，新页从同一侧滑进来，结束后回调。
      *
      * 两页都开硬件层，滑的过程中不再重画内容，只合成贴图；

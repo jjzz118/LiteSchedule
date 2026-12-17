@@ -28,6 +28,8 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -524,6 +526,7 @@ public class MainActivity extends Activity {
             View cur = body.getChildAt(0);
             if (cur instanceof ScrollView) settingsScrollY = cur.getScrollY();
         }
+        final int prevTab = tab;
         boolean tabChanged = (tab != t);
         animIn = tabChanged || firstPaint;
         firstPaint = false;
@@ -558,16 +561,27 @@ public class MainActivity extends Activity {
         if (t == 2) keepScroll(v, settingsScrollY);
 
         final int serial = ++pageSerial;
-        if (fadeSwap) {
+        boolean spatialZoom = fadeSwap && ((prevTab == 0 && t == 1) || (prevTab == 1 && t == 0));
+        if (spatialZoom) {
             final View out = old;
-            Fx.fadeOut(out, new Runnable() {
+            Fx.zoomSwap(out, v, t == 1, new Runnable() {
                 public void run() {
                     if (serial != pageSerial) return;
                     if (out.getParent() == body) body.removeView(out);
                 }
             });
+        } else {
+            if (fadeSwap) {
+                final View out = old;
+                Fx.fadeOut(out, new Runnable() {
+                    public void run() {
+                        if (serial != pageSerial) return;
+                        if (out.getParent() == body) body.removeView(out);
+                    }
+                });
+            }
+            if (animIn) Fx.fadeIn(v, 0L);
         }
-        if (animIn) Fx.fadeIn(v, 0L);
         animIn = false;
     }
 
@@ -664,7 +678,14 @@ public class MainActivity extends Activity {
             }
         });
 
-        ScrollView sv = new ScrollView(this);
+        ScrollView sv = new PinchZoomOutScrollView(this, new Runnable() {
+            public void run() {
+                if (tab == 0) {
+                    viewWeek = Math.max(1, Math.min(S.totalWeeks, S.weekOf(new Date())));
+                    showTab(1);
+                }
+            }
+        });
         sv.setClipToPadding(false);
         LinearLayout col = Ui.col(this);
         col.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(24));
@@ -1401,7 +1422,7 @@ public class MainActivity extends Activity {
         });
         Store.Plan curPlan = S.planToday();
         hSub.setText("共 " + S.totalWeeks + " 周 · "
-                + (curPlan == null ? "默认作息" : curPlan.nameOr()) + " · 横滑翻周 / 长按记便签");
+                + (curPlan == null ? "默认作息" : curPlan.nameOr()) + " · 横滑翻周 / 双指放大回今日");
 
         LinearLayout col = Ui.col(this);
         col.setPadding(Ui.dp(16), Ui.dp(2), Ui.dp(16), Ui.dp(10));
@@ -1552,6 +1573,19 @@ public class MainActivity extends Activity {
         wv.setOnEmptySlotClick(new WeekView.OnEmptySlotClick() {
             public void onEmpty(int day, int period) {
                 editCourseAt(day, period);
+            }
+        });
+        wv.setOnZoomToToday(new WeekView.OnZoomToToday() {
+            public void onZoomToToday(int focusDay, int wk) {
+                if (tab != 1) return;
+                int curWk = S.weekOf(new Date());
+                int realDow = Store.dayIndex(new Date());
+                if (wk == curWk && focusDay >= 1 && focusDay <= 7) {
+                    todayPickDow = (focusDay == realDow) ? 0 : focusDay;
+                } else {
+                    todayPickDow = 0;
+                }
+                showTab(0);
             }
         });
         LinearLayout.LayoutParams glp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
@@ -1714,7 +1748,14 @@ public class MainActivity extends Activity {
             }
         });
 
-        ScrollView sv = new ScrollView(this);
+        ScrollView sv = new PinchZoomOutScrollView(this, new Runnable() {
+            public void run() {
+                if (tab == 0) {
+                    viewWeek = Math.max(1, Math.min(S.totalWeeks, S.weekOf(new Date())));
+                    showTab(1);
+                }
+            }
+        });
         sv.setClipToPadding(false);
         LinearLayout col = Ui.col(this);
         col.setPadding(Ui.dp(16), Ui.dp(6), Ui.dp(16), Ui.dp(32));
@@ -1940,7 +1981,7 @@ public class MainActivity extends Activity {
                     public void onClick(View v) { Fx.haptic(v); pinWidget(); }
                 }));
         col.addView(cLook);
-        col.addView(noteText("周课表支持单画布无残影滑周、双指捏合缩放，长按课程可记便签或本周临时换教室。"));
+        col.addView(noteText("今日页双指缩小进入周课表，周课表双指放大或按返回回到今日；周课表支持单画布无残影滑周、长按课程记便签或本周临时换教室。"));
 
         /* ---- 4. 数据与关于 ---- */
         col.addView(sectionTitle("数据与关于"));
@@ -4411,5 +4452,100 @@ public class MainActivity extends Activity {
 
     private void toast(String s) {
         android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    /** 今日页滚动容器：支持双指缩小平滑跟手进入周课表，单指滚动与点击不受影响 */
+    private static class PinchZoomOutScrollView extends ScrollView {
+        private final ScaleGestureDetector detector;
+        private final Runnable onZoomOut;
+        private boolean pinching = false;
+        private boolean cancelledChild = false;
+        private boolean triggered = false;
+        private float zoomAcc = 1f;
+
+        PinchZoomOutScrollView(Context ctx, final Runnable onZoomOut) {
+            super(ctx);
+            this.onZoomOut = onZoomOut;
+            this.detector = new ScaleGestureDetector(ctx, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override
+                public boolean onScaleBegin(ScaleGestureDetector d) {
+                    animate().cancel();
+                    pinching = true;
+                    triggered = false;
+                    zoomAcc = 1f;
+                    setPivotX(d.getFocusX());
+                    setPivotY(d.getFocusY());
+                    return true;
+                }
+
+                @Override
+                public boolean onScale(ScaleGestureDetector d) {
+                    if (triggered) return true;
+                    zoomAcc = Math.max(0.65f, Math.min(1.08f, zoomAcc * d.getScaleFactor()));
+                    if (zoomAcc <= 1f) {
+                        float vis = 1f - (1f - zoomAcc) * 0.65f;
+                        setScaleX(vis);
+                        setScaleY(vis);
+                        float progress = Math.min(1f, (1f - zoomAcc) / 0.22f);
+                        setAlpha(1f - progress * 0.30f);
+                        if (zoomAcc <= 0.80f && onZoomOut != null) {
+                            triggered = true;
+                            Fx.haptic(PinchZoomOutScrollView.this);
+                            onZoomOut.run();
+                        }
+                    } else {
+                        float vis = 1f + (zoomAcc - 1f) * 0.16f;
+                        setScaleX(vis);
+                        setScaleY(vis);
+                        setAlpha(1f);
+                    }
+                    return true;
+                }
+
+                @Override
+                public void onScaleEnd(ScaleGestureDetector d) {
+                    if (triggered) return;
+                    if (zoomAcc <= 0.88f && onZoomOut != null) {
+                        triggered = true;
+                        Fx.haptic(PinchZoomOutScrollView.this);
+                        onZoomOut.run();
+                    } else {
+                        animate().scaleX(1f).scaleY(1f).alpha(1f)
+                                .setDuration(180L).setInterpolator(Fx.EASE).start();
+                    }
+                }
+            });
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent ev) {
+            detector.onTouchEvent(ev);
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                pinching = false;
+                cancelledChild = false;
+                triggered = false;
+            }
+            if (ev.getPointerCount() >= 2 || pinching || detector.isInProgress()) {
+                pinching = true;
+                if (!cancelledChild) {
+                    cancelledChild = true;
+                    MotionEvent cancel = MotionEvent.obtain(ev);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(cancel);
+                    cancel.recycle();
+                }
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    pinching = false;
+                    cancelledChild = false;
+                    if (!triggered && (getScaleX() != 1f || getAlpha() != 1f)) {
+                        animate().scaleX(1f).scaleY(1f).alpha(1f)
+                                .setDuration(180L).setInterpolator(Fx.EASE).start();
+                    }
+                }
+                return true;
+            }
+            return super.dispatchTouchEvent(ev);
+        }
     }
 }

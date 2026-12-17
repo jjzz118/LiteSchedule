@@ -43,6 +43,11 @@ public class WeekView extends View {
         void onEmpty(int day, int period);
     }
 
+    public interface OnZoomToToday {
+        /** 双指放大进入今日页：focusDay 为双指落点所在星期（1..7，0 表示非日期列），week 为当前周 */
+        void onZoomToToday(int focusDay, int week);
+    }
+
     /** 单周预缓存快照：确保 120Hz 滑动绘制期间零 SimpleDateFormat / Calendar 分配 */
     private static class WeekSlice {
         int week = -1;
@@ -60,6 +65,7 @@ public class WeekView extends View {
     private OnCourseLongClick longClickListener;
     private OnWeekChanged weekChangedListener;
     private OnEmptySlotClick emptyListener;
+    private OnZoomToToday zoomToTodayListener;
 
     private WeekSlice slicePrev = null;
     private WeekSlice sliceCurr = new WeekSlice();
@@ -68,7 +74,9 @@ public class WeekView extends View {
 
     private final ScaleGestureDetector scaleDetector;
     private boolean didScale = false;
-    private float scaleRowAcc = 100f, scaleColAcc = 100f;
+    private float zoomAcc = 1f;
+    private boolean zoomTriggered = false;
+    private int zoomFocusDay = 0;
 
     private final OverScroller scroller;
     private VelocityTracker velocityTracker;
@@ -140,34 +148,63 @@ public class WeekView extends View {
             public boolean onScaleBegin(ScaleGestureDetector d) {
                 if (S == null) return false;
                 removeCallbacks(longPressRun);
+                animate().cancel();
+                if (swipingWeek && swipeOffset != 0f) {
+                    swipeOffset = 0f;
+                    invalidate();
+                }
                 didScale = true;
                 dragging = false;
                 swipingWeek = false;
-                scaleRowAcc = S.weekRowScale;
-                scaleColAcc = S.weekColScale;
+                zoomAcc = 1f;
+                zoomTriggered = false;
+                zoomFocusDay = 0;
+                float fx = d.getFocusX();
+                float fy = d.getFocusY();
+                if (fx > leftW && cellW > 0f) {
+                    int day = (int) ((fx + offX - leftW) / cellW) + 1;
+                    if (day >= 1 && day <= 7) zoomFocusDay = day;
+                }
+                setPivotX(fx);
+                setPivotY(fy);
                 return true;
             }
 
             @Override
             public boolean onScale(ScaleGestureDetector d) {
-                if (S == null) return false;
-                float f = d.getScaleFactor();
-                scaleRowAcc = Math.max(100f, Math.min(250f, scaleRowAcc * f));
-                scaleColAcc = Math.max(100f, Math.min(250f, scaleColAcc * f));
-                int nr = Math.round(scaleRowAcc);
-                int nc = Math.round(scaleColAcc);
-                if (nr != S.weekRowScale || nc != S.weekColScale) {
-                    S.weekRowScale = nr;
-                    S.weekColScale = nc;
-                    clampOffsets();
-                    invalidate();
+                if (S == null || zoomTriggered) return true;
+                zoomAcc = Math.max(0.92f, Math.min(1.42f, zoomAcc * d.getScaleFactor()));
+                if (zoomAcc >= 1f) {
+                    float vis = 1f + (zoomAcc - 1f) * 0.65f;
+                    setScaleX(vis);
+                    setScaleY(vis);
+                    float progress = Math.min(1f, (zoomAcc - 1f) / 0.24f);
+                    setAlpha(1f - progress * 0.30f);
+                    if (zoomAcc >= 1.22f && zoomToTodayListener != null) {
+                        zoomTriggered = true;
+                        Fx.haptic(WeekView.this);
+                        zoomToTodayListener.onZoomToToday(zoomFocusDay, week);
+                    }
+                } else {
+                    float vis = 1f - (1f - zoomAcc) * 0.16f;
+                    setScaleX(vis);
+                    setScaleY(vis);
+                    setAlpha(1f);
                 }
                 return true;
             }
 
             @Override
             public void onScaleEnd(ScaleGestureDetector d) {
-                if (S != null) S.save();
+                if (zoomTriggered) return;
+                if (zoomAcc >= 1.13f && zoomToTodayListener != null) {
+                    zoomTriggered = true;
+                    Fx.haptic(WeekView.this);
+                    zoomToTodayListener.onZoomToToday(zoomFocusDay, week);
+                } else {
+                    animate().scaleX(1f).scaleY(1f).alpha(1f)
+                            .setDuration(180L).setInterpolator(Fx.EASE).start();
+                }
             }
         });
     }
@@ -184,6 +221,10 @@ public class WeekView extends View {
         this.emptyListener = l;
     }
 
+    public void setOnZoomToToday(OnZoomToToday l) {
+        this.zoomToTodayListener = l;
+    }
+
     public void setCompareProfile(Store.ScheduleProfile p) {
         this.compareProfile = p;
         rebuildSlices();
@@ -192,11 +233,22 @@ public class WeekView extends View {
 
     public void bind(Store s, int week, OnCourseClick l) {
         this.S = s;
+        if (s != null && (s.weekRowScale != 100 || s.weekColScale != 100)) {
+            s.weekRowScale = 100;
+            s.weekColScale = 100;
+        }
         this.week = Math.max(1, Math.min(s.totalWeeks, week));
         this.listener = l;
+        this.offX = 0f;
+        this.offY = 0f;
         this.swipeOffset = 0f;
         this.pendingDelta = 0;
         this.customJumpTarget = -1;
+        this.zoomTriggered = false;
+        this.zoomAcc = 1f;
+        setScaleX(1f);
+        setScaleY(1f);
+        setAlpha(1f);
         scroller.forceFinished(true);
         rebuildSlices();
         invalidate();
@@ -824,6 +876,10 @@ public class WeekView extends View {
                     pendingDelta = 0;
                     scroller.startScroll(Math.round(swipeOffset), 0, -Math.round(swipeOffset), 0, 180);
                     postInvalidateOnAnimation();
+                }
+                if (!zoomTriggered && (getScaleX() != 1f || getAlpha() != 1f)) {
+                    animate().scaleX(1f).scaleY(1f).alpha(1f)
+                            .setDuration(180L).setInterpolator(Fx.EASE).start();
                 }
                 swipingWeek = false;
                 dragging = false;

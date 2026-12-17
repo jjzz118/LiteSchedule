@@ -48,11 +48,13 @@ public class SettingsStructureTest {
             assertTrue("Missing required settings entry: " + entry, src.contains(entry));
         }
 
-        assertTrue("0-Tab fullscreen shell should expose header mode toggle and settings gear",
-                src.contains("btnMode") && src.contains("ic_settings") && !src.contains("dockWrapView"));
-        assertTrue("WeekView should use single-canvas OverScroller engine",
+        assertTrue("0-Tab fullscreen shell should expose header mode toggle, pinch zoom-out, and settings gear",
+                src.contains("btnMode") && src.contains("PinchZoomOutScrollView")
+                        && src.contains("ic_settings") && !src.contains("dockWrapView"));
+        assertTrue("WeekView should use single-canvas OverScroller engine and pinch zoom-in to Today",
                 readSrc("WeekView.java").contains("OverScroller")
-                        && readSrc("WeekView.java").contains("VelocityTracker"));
+                        && readSrc("WeekView.java").contains("VelocityTracker")
+                        && readSrc("WeekView.java").contains("OnZoomToToday"));
         assertTrue("ScheduleCodec should exist with LS1 share prefix",
                 readSrc("ScheduleCodec.java").contains("\"LS1:\""));
 
