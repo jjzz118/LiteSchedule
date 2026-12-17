@@ -31,10 +31,11 @@ public class WeekView extends View {
         void onSwipe(int delta);
     }
 
-    /** 仅用于后台预热相邻周缓存与连滑兜底，完全不干预 v3.0.1 触控手感 */
-    public interface OnWeekHint {
-        void onTouchDown();
-        void onPreload(int delta);
+    /** 实时 1:1 双缓冲跟手拖拽翻周回调（类似 ViewPager，无重建卡顿） */
+    public interface OnWeekDrag {
+        void onDragStart();
+        void onDrag(float dx);
+        void onRelease(int delta, float dx);
     }
 
     public interface OnEmptySlotClick {
@@ -47,7 +48,7 @@ public class WeekView extends View {
     private int todayDow = 0;
     private OnCourseClick listener;
     private OnWeekSwipe swipeListener;
-    private OnWeekHint hintListener;
+    private OnWeekDrag dragListener;
     private OnEmptySlotClick emptyListener;
     /** 预缓存当前周 7 天的课程与日期文字，避免 onDraw() 每帧重复解析日期分配对象 */
     @SuppressWarnings("unchecked")
@@ -147,8 +148,8 @@ public class WeekView extends View {
         this.swipeListener = l;
     }
 
-    public void setOnWeekHint(OnWeekHint l) {
-        this.hintListener = l;
+    public void setOnWeekDrag(OnWeekDrag l) {
+        this.dragListener = l;
     }
 
     public void setOnEmptySlotClick(OnEmptySlotClick l) {
@@ -599,7 +600,6 @@ public class WeekView extends View {
         }
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                if (hintListener != null) hintListener.onTouchDown();
                 animate().cancel();
                 downX = lastX = e.getX();
                 downY = lastY = e.getY();
@@ -625,9 +625,6 @@ public class WeekView extends View {
                     return true;
                 }
                 if (swipingWeek) {
-                    if (hintListener != null && Math.abs(rawDx) > slop) {
-                        hintListener.onPreload(rawDx < 0f ? 1 : -1);
-                    }
                     boolean atEdge = (rawDx > 0f && week <= 1) || (rawDx < 0f && week >= S.totalWeeks);
                     float tx = atEdge ? (rawDx * 0.22f) : (rawDx * 0.82f);
                     float maxDrag = Math.max(Ui.dp(120), getWidth() * 0.45f);

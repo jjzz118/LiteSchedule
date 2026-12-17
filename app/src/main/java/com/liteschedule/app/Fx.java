@@ -171,6 +171,43 @@ public class Fx {
         });
     }
 
+    /**
+     * 周课表柔和换周（方案 B）：旧周顺着拖出方向快速滑走淡出（130ms），
+     * 新周不大幅横移、仅在原地伴随极轻 8dp 微移温柔浮现（180ms），大幅减少横向错位重影。
+     */
+    public static void swapSoftOutFadeIn(final View old, final View nv, final int dir,
+                                         final float outShift, final Runnable end) {
+        if (old == null) {
+            if (end != null) end.run();
+            return;
+        }
+        final float tinyIn = Ui.dp(8);
+        nv.setAlpha(0f);
+        nv.setTranslationX(dir > 0 ? tinyIn : -tinyIn);
+        afterLayout(nv, 0L, new Runnable() {
+            public void run() {
+                old.animate().cancel();
+                old.animate().translationX(dir > 0 ? -outShift : outShift).alpha(0f)
+                        .setDuration(130L).setInterpolator(EASE).withLayer().start();
+                nv.animate().translationX(0f).alpha(1f)
+                        .setStartDelay(35L).setDuration(180L).setInterpolator(EASE).withLayer()
+                        .withEndAction(new Runnable() {
+                            public void run() {
+                                old.setAlpha(1f);
+                                old.setTranslationX(0f);
+                                if (end != null) end.run();
+                            }
+                        }).start();
+            }
+        }, new Runnable() {
+            public void run() {
+                nv.setAlpha(1f);
+                nv.setTranslationX(0f);
+                if (end != null) end.run();
+            }
+        });
+    }
+
     /* ------------------------------------------------------------------ */
     /* 折叠展开                                                              */
     /* ------------------------------------------------------------------ */
