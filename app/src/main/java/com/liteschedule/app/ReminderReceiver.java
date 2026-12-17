@@ -63,6 +63,7 @@ public class ReminderReceiver extends BroadcastReceiver {
             ArrayList<Store.Course> list = s.coursesOn(dow, week);
             for (int i = 0; i < list.size(); i++) {
                 Store.Course c = list.get(i);
+                if (s.isCancelled(c, week)) continue;
                 int startMin = s.startMin(c);
                 Calendar triggerCal = (Calendar) dayCal.clone();
                 triggerCal.add(Calendar.MINUTE, startMin - leadMin);

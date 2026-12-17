@@ -3,6 +3,9 @@ package com.liteschedule.app;
 import android.app.Activity;
 import android.app.DatePickerDialog;
 import android.app.TimePickerDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.text.InputType;
@@ -580,6 +583,180 @@ public class ScheduleDialogs {
                         }
                     });
         }
+        bs.show();
+    }
+
+    /* ================= 单节课仅本周临时改教室 / 标停课 / 记便签 ================= */
+
+    public static void showCoursePatchDialog(
+            final Activity a, final Store s, final Store.Course c, final int week, final OnChanged cb) {
+        if (c == null || week < 1) return;
+        Store.CoursePatch cur = s.patchOf(c.id, week);
+        final boolean[] cancelled = new boolean[]{cur != null && cur.cancelled};
+
+        final BottomSheet bs = BottomSheet.create(a, c.name + " · 第 " + week + " 周",
+                "仅对第 " + week + " 周生效，下周自动恢复原课表", false, true);
+
+        String roomHint = (c.room != null && c.room.length() > 0)
+                ? ("临时换教室（原：" + c.room + "，留空不改）")
+                : "临时换教室（选填，例如：教二-305）";
+        final EditText etRoom = makeEditText(a, cur != null ? cur.room : "", roomHint);
+        bs.body.addView(etRoom);
+
+        final EditText etNote = makeEditText(a, cur != null ? cur.note : "",
+                "课程便签 / 作业待办（例如：下节课交实验报告）");
+        LinearLayout.LayoutParams nlp = Ui.full();
+        nlp.topMargin = Ui.dp(10);
+        bs.body.addView(etNote, nlp);
+
+        final LinearLayout cancelWrap = Ui.colFull(a);
+        LinearLayout.LayoutParams clp = Ui.full();
+        clp.topMargin = Ui.dp(10);
+        final Runnable[] renderCancel = new Runnable[1];
+        renderCancel[0] = new Runnable() {
+            public void run() {
+                cancelWrap.removeAllViews();
+                cancelWrap.addView(BottomSheet.optionRow(a,
+                        "仅本周停课 / 请假",
+                        cancelled[0] ? "已标记停课：今日倒计时将跳过本节" : "点击标记本节课仅本周不上",
+                        cancelled[0],
+                        new View.OnClickListener() {
+                            public void onClick(View v) {
+                                cancelled[0] = !cancelled[0];
+                                renderCancel[0].run();
+                            }
+                        }));
+            }
+        };
+        renderCancel[0].run();
+        bs.body.addView(cancelWrap, clp);
+
+        if (cur != null && !cur.isEmpty()) {
+            bs.addButton(a, "恢复原状", false, true, new View.OnClickListener() {
+                public void onClick(View v) {
+                    s.setCoursePatch(c.id, week, "", false, "");
+                    s.save();
+                    bs.dismiss();
+                    Toast.makeText(a, "已恢复第 " + week + " 周原安排", Toast.LENGTH_SHORT).show();
+                    cb.refresh();
+                }
+            });
+        } else {
+            bs.addButton(a, "取消", false, false, new View.OnClickListener() {
+                public void onClick(View v) { bs.dismiss(); }
+            });
+        }
+        bs.addButton(a, "保存本周调整", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                s.setCoursePatch(c.id, week,
+                        etRoom.getText().toString(),
+                        cancelled[0],
+                        etNote.getText().toString());
+                s.save();
+                bs.dismiss();
+                Toast.makeText(a, "已保存第 " + week + " 周临时调整", Toast.LENGTH_SHORT).show();
+                cb.refresh();
+            }
+        });
+        bs.show();
+    }
+
+    /* ================= 好友课表口令交换（一键发给对象 / 舍友） ================= */
+
+    public static void showShareCodeExchange(
+            final Activity a, final Store s, final int week,
+            final OnCompareSelect onCompare, final OnChanged cb) {
+        final BottomSheet bs = BottomSheet.create(a, "好友课表口令交换",
+                "免文件传输，发一段短口令给对象或舍友即可直接导入并对比空闲", false, true);
+
+        bs.body.addView(BottomSheet.optionRow(a,
+                "生成我的课表分享口令",
+                "将当前「" + s.activeProfileName + "」（" + s.courses.size() + " 门课）压缩为短口令并复制",
+                false, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        bs.dismiss();
+                        try {
+                            String code = ScheduleCodec.encode(s);
+                            String msg = "【轻课表分享口令】复制整段打开轻课表导入「"
+                                    + s.activeProfileName + "」：\n" + code;
+                            ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
+                            if (cm != null) {
+                                cm.setPrimaryClip(ClipData.newPlainText("LiteSchedule", msg));
+                            }
+                            Toast.makeText(a, "已复制课表分享口令（" + code.length() + " 字）", Toast.LENGTH_SHORT).show();
+                            Intent share = new Intent(Intent.ACTION_SEND);
+                            share.setType("text/plain");
+                            share.putExtra(Intent.EXTRA_TEXT, msg);
+                            a.startActivity(Intent.createChooser(share, "发送课表口令给好友"));
+                        } catch (Exception e) {
+                            Toast.makeText(a, "生成口令失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    }
+                }));
+
+        bs.body.addView(BottomSheet.optionRow(a,
+                "导入好友发来的课表口令",
+                "自动新建为独立对比课表，不覆盖你自己的课表",
+                true, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        bs.dismiss();
+                        showImportShareCodeDialog(a, s, week, onCompare, cb);
+                    }
+                }));
+
+        bs.addButton(a, "关闭", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        bs.show();
+    }
+
+    private static void showImportShareCodeDialog(
+            final Activity a, final Store s, final int week,
+            final OnCompareSelect onCompare, final OnChanged cb) {
+        String prefill = "";
+        try {
+            ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
+                CharSequence cs = cm.getPrimaryClip().getItemAt(0).coerceToText(a);
+                if (cs != null && ScheduleCodec.extractCode(cs.toString()) != null) {
+                    prefill = cs.toString();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        final BottomSheet bs = BottomSheet.create(a, "导入好友课表口令",
+                prefill.length() > 0 ? "已自动识别剪贴板里的轻课表口令" : "粘贴包含 LS1:... 的好友分享文本",
+                false, true);
+
+        final EditText etName = makeEditText(a, "", "备注名称（选填，例如：舍友 / 对象）");
+        bs.body.addView(etName);
+
+        final EditText etCode = makeEditText(a, prefill, "粘贴好友发来的 LS1:... 分享口令");
+        etCode.setSingleLine(false);
+        etCode.setMaxLines(4);
+        LinearLayout.LayoutParams clp = Ui.full();
+        clp.topMargin = Ui.dp(10);
+        bs.body.addView(etCode, clp);
+
+        bs.addButton(a, "取消", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        bs.addButton(a, "导入并对比空闲", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                try {
+                    ScheduleCodec.Decoded d = ScheduleCodec.decode(etCode.getText().toString());
+                    Store.ScheduleProfile prof = s.importDecodedProfile(d, etName.getText().toString());
+                    bs.dismiss();
+                    Toast.makeText(a, "已导入「" + prof.name + "」（" + prof.courses.size() + " 门课）",
+                            Toast.LENGTH_SHORT).show();
+                    if (onCompare != null) onCompare.onSelect(prof);
+                    else cb.refresh();
+                } catch (Exception e) {
+                    Toast.makeText(a, "口令无效：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                }
+            }
+        });
         bs.show();
     }
 

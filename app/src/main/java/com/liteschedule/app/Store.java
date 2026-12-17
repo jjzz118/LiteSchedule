@@ -326,6 +326,21 @@ public class Store {
     /** 考试倒计时列表 */
     public ArrayList<Exam> exams = new ArrayList<Exam>();
 
+    /** 单节课仅本周临时改动与作业便签（key = week + ":" + courseId），过完本周自动失效不污染原课表 */
+    public static class CoursePatch {
+        public String room = "";
+        public boolean cancelled = false;
+        public String note = "";
+
+        public boolean isEmpty() {
+            return !cancelled
+                    && (room == null || room.trim().length() == 0)
+                    && (note == null || note.trim().length() == 0);
+        }
+    }
+
+    public LinkedHashMap<String, CoursePatch> coursePatches = new LinkedHashMap<String, CoursePatch>();
+
     private final Context ctx;
     private final boolean skipSecrets;
     /** 敏感字段的加密存储键（会话 Cookie / 学号，都不进明文 JSON） */
@@ -1024,6 +1039,69 @@ public class Store {
         return false;
     }
 
+    /* ---------------- 单节课仅本周临时改动 / 作业便签 ---------------- */
+
+    private static String patchKey(String courseId, int week) {
+        return week + ":" + (courseId == null ? "" : courseId);
+    }
+
+    public CoursePatch patchOf(String courseId, int week) {
+        if (courseId == null || week < 1) return null;
+        return coursePatches.get(patchKey(courseId, week));
+    }
+
+    public void setCoursePatch(String courseId, int week, String roomOverride, boolean cancelled, String note) {
+        if (courseId == null || week < 1) return;
+        String key = patchKey(courseId, week);
+        CoursePatch p = new CoursePatch();
+        p.room = roomOverride == null ? "" : roomOverride.trim();
+        p.cancelled = cancelled;
+        p.note = note == null ? "" : note.trim();
+        if (p.isEmpty()) coursePatches.remove(key);
+        else coursePatches.put(key, p);
+    }
+
+    public String effectiveRoom(Course c, int week) {
+        if (c == null) return "";
+        CoursePatch p = patchOf(c.id, week);
+        if (p != null && p.room.length() > 0) return p.room;
+        return c.room == null ? "" : c.room;
+    }
+
+    public boolean isCancelled(Course c, int week) {
+        if (c == null) return false;
+        CoursePatch p = patchOf(c.id, week);
+        return p != null && p.cancelled;
+    }
+
+    public String noteOf(Course c, int week) {
+        if (c == null) return "";
+        CoursePatch p = patchOf(c.id, week);
+        return p == null ? "" : p.note;
+    }
+
+    /** 通过好友分享口令导入为独立对比课表档案（不覆盖当前正在使用的课表） */
+    public ScheduleProfile importDecodedProfile(ScheduleCodec.Decoded d, String customName) {
+        ScheduleProfile p = new ScheduleProfile();
+        p.id = "pf" + System.currentTimeMillis();
+        String nm = (customName != null && customName.trim().length() > 0)
+                ? customName.trim()
+                : (d.name.equals(activeProfileName) ? (d.name + "（好友）") : d.name);
+        p.name = nm;
+        p.termStart = (d.termStart != null && d.termStart.length() >= 8) ? d.termStart : termStart;
+        p.totalWeeks = d.totalWeeks > 0 ? d.totalWeeks : totalWeeks;
+        p.courses = new ArrayList<Course>();
+        if (d.courses != null) {
+            for (int i = 0; i < d.courses.size(); i++) {
+                p.courses.add(d.courses.get(i).copy());
+            }
+        }
+        p.dayOverrides = new LinkedHashMap<String, String>();
+        profiles.add(p);
+        save();
+        return p;
+    }
+
     public Course byId(String id) {
         for (int i = 0; i < courses.size(); i++) {
             if (courses.get(i).id.equals(id)) return courses.get(i);
@@ -1043,8 +1121,10 @@ public class Store {
             if (!inTerm(w)) continue;
             ArrayList<Course> list = coursesOn(dayIndex(d.getTime()), w);
             for (int i = 0; i < list.size(); i++) {
-                if (k == 0 && endMin(list.get(i)) <= nowMin) continue;
-                return new NextUp(list.get(i), k);
+                Course c = list.get(i);
+                if (isCancelled(c, w)) continue;
+                if (k == 0 && endMin(c) <= nowMin) continue;
+                return new NextUp(c, k);
             }
         }
         return null;
@@ -1189,6 +1269,7 @@ public class Store {
             o.put("dayOverrides", overridesToJson(dayOverrides));
             o.put("profiles", profilesToJson(profiles));
             o.put("exams", examsToJson(exams));
+            o.put("coursePatches", patchesToJson(coursePatches));
             o.put("courses", coursesToJson(courses));
             sp().edit().putString("data", o.toString()).apply();
         } catch (Exception e) {
@@ -1340,6 +1421,37 @@ public class Store {
         return out;
     }
 
+    private static JSONObject patchesToJson(LinkedHashMap<String, CoursePatch> map) throws Exception {
+        JSONObject jo = new JSONObject();
+        for (Map.Entry<String, CoursePatch> e : map.entrySet()) {
+            CoursePatch p = e.getValue();
+            if (p == null || p.isEmpty()) continue;
+            JSONObject j = new JSONObject();
+            if (p.room.length() > 0) j.put("r", p.room);
+            if (p.cancelled) j.put("x", true);
+            if (p.note.length() > 0) j.put("n", p.note);
+            jo.put(e.getKey(), j);
+        }
+        return jo;
+    }
+
+    private static LinkedHashMap<String, CoursePatch> patchesFromJson(JSONObject jo) {
+        LinkedHashMap<String, CoursePatch> out = new LinkedHashMap<String, CoursePatch>();
+        if (jo == null) return out;
+        Iterator<String> it = jo.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            JSONObject j = jo.optJSONObject(k);
+            if (j == null) continue;
+            CoursePatch p = new CoursePatch();
+            p.room = j.optString("r", "");
+            p.cancelled = j.optBoolean("x", false);
+            p.note = j.optString("n", "");
+            if (!p.isEmpty()) out.put(k, p);
+        }
+        return out;
+    }
+
     public void load() {
         if (ctx == null) return;     // 桌面单测里没有 Context，只取默认字段
         String raw = sp().getString("data", null);
@@ -1429,6 +1541,7 @@ public class Store {
             dayOverrides = overridesFromJson(o.optJSONObject("dayOverrides"));
             profiles = profilesFromJson(o.optJSONArray("profiles"));
             exams = examsFromJson(o.optJSONArray("exams"));
+            coursePatches = patchesFromJson(o.optJSONObject("coursePatches"));
             JSONArray a1 = o.optJSONArray("ps");
             if (a1 != null && a1.length() == ps.length) {
                 for (int i = 0; i < a1.length(); i++) ps[i] = a1.getString(i);
