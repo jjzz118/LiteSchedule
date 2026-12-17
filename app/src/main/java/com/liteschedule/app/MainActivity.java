@@ -1628,7 +1628,7 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             float w = Math.max(getResources().getDisplayMetrics().widthPixels * 0.25f,
                     Math.abs(oldGrid.getTranslationX()) + Ui.dp(64));
-            Fx.swapSoftOutFadeIn(oldGrid, wv, dir, w, new Runnable() {
+            Fx.swap(oldGrid, wv, dir, w, 240L, new Runnable() {
                 public void run() {
                     if (oldGrid.getParent() == grid) grid.removeView(oldGrid);
                 }
