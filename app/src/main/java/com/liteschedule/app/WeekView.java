@@ -600,42 +600,18 @@ public class WeekView extends View {
         }
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                animate().cancel();
                 downX = lastX = e.getX();
                 downY = lastY = e.getY();
-                downRawX = e.getRawX();
-                downRawY = e.getRawY();
-                downAt = System.currentTimeMillis();
                 dragging = false;
-                swipingWeek = false;
                 didScale = false;
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (didScale) return true;
-                float rawDx = e.getRawX() - downRawX;
-                float rawDy = e.getRawY() - downRawY;
-                if (!dragging && (Math.abs(rawDx) > slop || Math.abs(rawDy) > slop)) {
+                if (!dragging
+                        && (Math.abs(e.getX() - downX) > slop || Math.abs(e.getY() - downY) > slop)) {
                     dragging = true;
                     lastX = e.getX();
                     lastY = e.getY();
-                    if ((dragListener != null || swipeListener != null) && maxOffX <= 2f
-                            && Math.abs(rawDx) > Math.abs(rawDy) * 1.05f) {
-                        swipingWeek = true;
-                        if (dragListener != null) dragListener.onDragStart();
-                    }
-                    return true;
-                }
-                if (swipingWeek) {
-                    if (dragListener != null) {
-                        dragListener.onDrag(rawDx);
-                    } else {
-                        boolean atEdge = (rawDx > 0f && week <= 1) || (rawDx < 0f && week >= S.totalWeeks);
-                        float tx = atEdge ? (rawDx * 0.22f) : (rawDx * 0.82f);
-                        float maxDrag = Math.max(Ui.dp(120), getWidth() * 0.45f);
-                        if (tx > maxDrag) tx = maxDrag;
-                        if (tx < -maxDrag) tx = -maxDrag;
-                        setTranslationX(tx);
-                    }
                     return true;
                 }
                 if (dragging && (maxOffX > 1f || maxOffY > 1f)) {
@@ -652,41 +628,15 @@ public class WeekView extends View {
                     didScale = false;
                     return true;
                 }
-                if (swipingWeek) {
-                    float dx = e.getRawX() - downRawX;
-                    long dt = Math.max(1L, System.currentTimeMillis() - downAt);
-                    float vx = Math.abs(dx) / dt; // px / ms
-                    boolean triggered = Math.abs(dx) >= Ui.dp(44)
-                            || (Math.abs(dx) >= Ui.dp(20) && vx >= 0.35f);
-                    boolean canPrev = triggered && dx > 0f && week > 1;
-                    boolean canNext = triggered && dx < 0f && week < S.totalWeeks;
-                    int delta = canNext ? 1 : (canPrev ? -1 : 0);
-                    swipingWeek = false;
-                    dragging = false;
-                    if (delta != 0) Fx.haptic(this);
-                    if (dragListener != null) {
-                        dragListener.onRelease(delta, dx);
-                    } else if (swipeListener != null && delta != 0) {
-                        swipeListener.onSwipe(delta);
-                    } else {
-                        springBack();
-                    }
-                    return true;
-                }
                 if (dragging) {
-                    float dx = e.getRawX() - downRawX;
-                    float dy = e.getRawY() - downRawY;
-                    if ((dragListener != null || swipeListener != null) && maxOffX <= 2f
-                            && Math.abs(dx) >= Ui.dp(44)
-                            && Math.abs(dx) > Math.abs(dy) * 1.2f) {
-                        boolean canPrev = dx > 0f && week > 1;
-                        boolean canNext = dx < 0f && week < S.totalWeeks;
-                        int delta = canNext ? 1 : (canPrev ? -1 : 0);
-                        if (delta != 0) {
-                            Fx.haptic(this);
-                            if (dragListener != null) dragListener.onRelease(delta, dx);
-                            else swipeListener.onSwipe(delta);
-                        }
+                    float dx = e.getX() - downX;
+                    float dy = e.getY() - downY;
+                    float minSwipe = Ui.dp(52);
+                    if (swipeListener != null && maxOffX <= 2f
+                            && Math.abs(dx) >= minSwipe
+                            && Math.abs(dx) > Math.abs(dy) * 1.35f) {
+                        Fx.haptic(this);
+                        swipeListener.onSwipe(dx < 0 ? 1 : -1);
                     }
                     dragging = false;
                 } else {
@@ -694,11 +644,6 @@ public class WeekView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_CANCEL:
-                if (swipingWeek) {
-                    if (dragListener != null) dragListener.onRelease(0, e.getRawX() - downRawX);
-                    else springBack();
-                }
-                swipingWeek = false;
                 dragging = false;
                 didScale = false;
                 return true;
