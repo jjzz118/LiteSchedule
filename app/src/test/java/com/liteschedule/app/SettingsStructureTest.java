@@ -48,9 +48,10 @@ public class SettingsStructureTest {
             assertTrue("Missing required settings entry: " + entry, src.contains(entry));
         }
 
-        assertTrue("0-Tab fullscreen shell should expose header mode toggle, pinch zoom-out, and settings gear",
-                src.contains("btnMode") && src.contains("PinchZoomOutScrollView")
-                        && src.contains("ic_settings") && !src.contains("dockWrapView"));
+        assertTrue("0-Tab spatial shell should expose per-plane headers, pinch zoom-out, and settings gear",
+                src.contains("PinchZoomOutScrollView") && src.contains("setZoomTarget")
+                        && src.contains("ic_week") && src.contains("ic_settings")
+                        && !src.contains("dockWrapView"));
         assertTrue("WeekView should use single-canvas OverScroller engine and pinch zoom-in to Today",
                 readSrc("WeekView.java").contains("OverScroller")
                         && readSrc("WeekView.java").contains("VelocityTracker")

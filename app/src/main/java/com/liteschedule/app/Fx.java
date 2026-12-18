@@ -108,7 +108,10 @@ public class Fx {
             return;
         }
         final float inStart = zoomOut ? 1.07f : 0.93f;
-        final float outEnd = zoomOut ? 0.88f : 1.12f;
+        final float curOldScale = (old != null && old.getScaleX() > 0.1f) ? old.getScaleX() : 1f;
+        final float outEnd = zoomOut
+                ? Math.min(0.88f, curOldScale * 0.92f)
+                : Math.max(1.12f, curOldScale * 1.08f);
         nv.setAlpha(0f);
         nv.setScaleX(inStart);
         nv.setScaleY(inStart);

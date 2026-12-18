@@ -66,6 +66,8 @@ public class WeekView extends View {
     private OnWeekChanged weekChangedListener;
     private OnEmptySlotClick emptyListener;
     private OnZoomToToday zoomToTodayListener;
+    /** 空间缩放时联动放大整个周课表平面（含顶栏），未设置时退回缩放自身 */
+    private View zoomTarget = null;
 
     private WeekSlice slicePrev = null;
     private WeekSlice sliceCurr = new WeekSlice();
@@ -148,7 +150,8 @@ public class WeekView extends View {
             public boolean onScaleBegin(ScaleGestureDetector d) {
                 if (S == null) return false;
                 removeCallbacks(longPressRun);
-                animate().cancel();
+                View zt = zoomView();
+                zt.animate().cancel();
                 if (swipingWeek && swipeOffset != 0f) {
                     swipeOffset = 0f;
                     invalidate();
@@ -165,21 +168,22 @@ public class WeekView extends View {
                     int day = (int) ((fx + offX - leftW) / cellW) + 1;
                     if (day >= 1 && day <= 7) zoomFocusDay = day;
                 }
-                setPivotX(fx);
-                setPivotY(fy);
+                zt.setPivotX(zt == WeekView.this ? fx : (getLeft() + fx));
+                zt.setPivotY(zt == WeekView.this ? fy : (getTop() + fy));
                 return true;
             }
 
             @Override
             public boolean onScale(ScaleGestureDetector d) {
                 if (S == null || zoomTriggered) return true;
+                View zt = zoomView();
                 zoomAcc = Math.max(0.92f, Math.min(1.42f, zoomAcc * d.getScaleFactor()));
                 if (zoomAcc >= 1f) {
                     float vis = 1f + (zoomAcc - 1f) * 0.65f;
-                    setScaleX(vis);
-                    setScaleY(vis);
+                    zt.setScaleX(vis);
+                    zt.setScaleY(vis);
                     float progress = Math.min(1f, (zoomAcc - 1f) / 0.24f);
-                    setAlpha(1f - progress * 0.30f);
+                    zt.setAlpha(1f - progress * 0.30f);
                     if (zoomAcc >= 1.22f && zoomToTodayListener != null) {
                         zoomTriggered = true;
                         Fx.haptic(WeekView.this);
@@ -187,9 +191,9 @@ public class WeekView extends View {
                     }
                 } else {
                     float vis = 1f - (1f - zoomAcc) * 0.16f;
-                    setScaleX(vis);
-                    setScaleY(vis);
-                    setAlpha(1f);
+                    zt.setScaleX(vis);
+                    zt.setScaleY(vis);
+                    zt.setAlpha(1f);
                 }
                 return true;
             }
@@ -202,11 +206,19 @@ public class WeekView extends View {
                     Fx.haptic(WeekView.this);
                     zoomToTodayListener.onZoomToToday(zoomFocusDay, week);
                 } else {
-                    animate().scaleX(1f).scaleY(1f).alpha(1f)
+                    zoomView().animate().scaleX(1f).scaleY(1f).alpha(1f)
                             .setDuration(180L).setInterpolator(Fx.EASE).start();
                 }
             }
         });
+    }
+
+    private View zoomView() {
+        return zoomTarget != null ? zoomTarget : this;
+    }
+
+    public void setZoomTarget(View target) {
+        this.zoomTarget = target;
     }
 
     public void setOnWeekChanged(OnWeekChanged l) {
@@ -767,6 +779,7 @@ public class WeekView extends View {
         scaleDetector.onTouchEvent(e);
         if (scaleDetector.isInProgress() || e.getPointerCount() > 1) {
             removeCallbacks(longPressRun);
+            didScale = true;
             dragging = false;
             swipingWeek = false;
             return true;
@@ -877,8 +890,9 @@ public class WeekView extends View {
                     scroller.startScroll(Math.round(swipeOffset), 0, -Math.round(swipeOffset), 0, 180);
                     postInvalidateOnAnimation();
                 }
-                if (!zoomTriggered && (getScaleX() != 1f || getAlpha() != 1f)) {
-                    animate().scaleX(1f).scaleY(1f).alpha(1f)
+                View zt = zoomView();
+                if (!zoomTriggered && (zt.getScaleX() != 1f || zt.getAlpha() != 1f)) {
+                    zt.animate().scaleX(1f).scaleY(1f).alpha(1f)
                             .setDuration(180L).setInterpolator(Fx.EASE).start();
                 }
                 swipingWeek = false;
