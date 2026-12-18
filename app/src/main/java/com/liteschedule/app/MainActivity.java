@@ -876,6 +876,7 @@ public class MainActivity extends Activity {
         // 注意：stripPill 不设 elevation，保持与 stripBar 同层（Z=0），确保文字稳稳绘制在滑块上方
         final View stripPill = new View(this);
         stripPill.setBackground(Ui.bg(cAccent, 13));
+        stripPill.setVisibility(View.INVISIBLE);
         stripCard.addView(stripPill, new FrameLayout.LayoutParams(
                 Ui.dp(42), ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -961,6 +962,9 @@ public class MainActivity extends Activity {
                         stripPill.setLayoutParams(lp);
                     }
                     stripPill.setTranslationX(activeCell.getLeft());
+                    if (stripPill.getVisibility() != View.VISIBLE) {
+                        stripPill.setVisibility(View.VISIBLE);
+                    }
                 }
             }
         });

@@ -160,6 +160,9 @@ public class BottomSheet {
             w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
             w.setStatusBarColor(Color.TRANSPARENT);
             w.setNavigationBarColor(Color.TRANSPARENT);
+            if (Build.VERSION.SDK_INT >= 30) {
+                w.setDecorFitsSystemWindows(false);
+            }
             if (Build.VERSION.SDK_INT >= 29) {
                 w.setNavigationBarContrastEnforced(false);
             }
@@ -470,6 +473,10 @@ public class BottomSheet {
         sheet.setAlpha(0f);
         sheet.setTranslationY(Ui.dp(56));
         dialog.show();
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        }
         scrim.animate()
                 .alpha(maxDim)
                 .setDuration(220L)
