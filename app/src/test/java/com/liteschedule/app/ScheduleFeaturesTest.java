@@ -306,6 +306,49 @@ public class ScheduleFeaturesTest {
     }
 
     @Test
+    public void coursePatch_syncsWithIcsExportCompareAndProfileSwitch() {
+        Store s = createMemoryStore();
+        s.totalWeeks = 1;
+        ArrayList<Store.Course> monW1 = s.coursesOn(1, 1);
+        Store.Course math = monW1.get(0); // 1-2 高等数学
+        Store.Course eng = monW1.get(1);  // 3-4 大学英语
+
+        // Cancel math on week 1, override eng room + note on week 1
+        s.setCoursePatch(math, 1, "", true, "");
+        s.setCoursePatch(eng, 1, "新教学楼-508", false, "带耳机");
+
+        // 1. ICS export skips cancelled math and includes eng temp room & note
+        String ics = IcsExporter.export(s);
+        assertFalse(ics.contains("SUMMARY:高等数学"));
+        assertTrue(ics.contains("SUMMARY:大学英语"));
+        assertTrue(ics.contains("LOCATION:新教学楼-508"));
+        assertTrue(ics.contains("带耳机"));
+
+        // 2. ScheduleCompare treats cancelled math (1-2) as FREE!
+        Store.ScheduleProfile emptyFriend = new Store.ScheduleProfile();
+        emptyFriend.id = "pf_empty";
+        emptyFriend.name = "空闲好友";
+        ArrayList<ScheduleCompare.FreeSlot> slots = ScheduleCompare.findCommonFree(s, emptyFriend, 1);
+        boolean mon12Free = false;
+        for (int i = 0; i < slots.size(); i++) {
+            ScheduleCompare.FreeSlot sl = slots.get(i);
+            if (sl.day == 1 && sl.from == 1 && sl.to >= 2) mon12Free = true;
+        }
+        assertTrue("Cancelled course slot 1-2 should be free in ScheduleCompare", mon12Free);
+
+        // 3. Profile switching isolates coursePatches and clearPatchesFor cleans up
+        s.createProfile("第二课表", false);
+        assertTrue(s.coursePatches.isEmpty());
+        assertTrue(s.switchProfile("default"));
+        assertTrue(s.isCancelled(math, 1));
+        assertEquals("新教学楼-508", s.effectiveRoom(eng, 1));
+
+        s.clearPatchesFor(eng.id);
+        assertNull(s.patchOf(eng, 1));
+        assertTrue(s.isCancelled(math, 1));
+    }
+
+    @Test
     public void scheduleCodec_roundTripsCompactShareCodeAndImportsFriendProfile() throws Exception {
         Store s = createMemoryStore();
         s.activeProfileName = "测试主课表";

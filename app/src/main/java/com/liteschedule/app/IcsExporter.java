@@ -45,6 +45,7 @@ public class IcsExporter {
                 ArrayList<Store.Course> list = s.coursesOn(d, w);
                 for (int i = 0; i < list.size(); i++) {
                     Store.Course c = list.get(i);
+                    if (s.isCancelled(c, w)) continue;
                     int idxA = Math.max(0, Math.min(s.ps.length - 1, c.from - 1));
                     int idxB = Math.max(0, Math.min(s.pe.length - 1, c.to - 1));
                     String start = toIcsTime(s.ps[idxA]);
@@ -56,13 +57,18 @@ public class IcsExporter {
                     line(sb, "DTSTART;TZID=Asia/Shanghai:" + ymd + "T" + start);
                     line(sb, "DTEND;TZID=Asia/Shanghai:" + ymd + "T" + end);
                     line(sb, "SUMMARY:" + escape(c.name));
-                    if (c.room != null && c.room.trim().length() > 0) {
-                        line(sb, "LOCATION:" + escape(c.room.trim()));
+                    String effRoom = s.effectiveRoom(c, w).trim();
+                    if (effRoom.length() > 0) {
+                        line(sb, "LOCATION:" + escape(effRoom));
                     }
                     StringBuilder desc = new StringBuilder();
                     desc.append("第 ").append(w).append(" 周 · ").append(Store.periodText(c));
                     if (c.teacher != null && c.teacher.trim().length() > 0) {
                         desc.append(" · ").append(c.teacher.trim());
+                    }
+                    String note = s.noteOf(c, w);
+                    if (note.length() > 0) {
+                        desc.append(" · 便签：").append(note);
                     }
                     line(sb, "DESCRIPTION:" + escape(desc.toString()));
                     if (s.reminderMinutes > 0) {

@@ -187,11 +187,12 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration cfg) {
         super.onConfigurationChanged(cfg);
-        // 只有「浅色 ↔ 深色」真的变了才重搭界面；
+        // 只有「浅色 ↔ 深色」或动态壁纸强调色真的变了才重搭界面；
         // 只是转屏 / 弹出键盘的话，别把用户当前的页面和滚动位置拆掉重来。
         boolean wasDark = Theme.dark();
+        int wasAccent = Theme.accent();
         Theme.init(this);
-        if (Theme.dark() == wasDark) return;
+        if (Theme.dark() == wasDark && Theme.accent() == wasAccent) return;
         reloadColors();
         applyWindowTheme();
         setContentView(buildShell());
@@ -886,7 +887,16 @@ public class MainActivity extends Activity {
             final int idx = d - 1;
             Calendar dc = (Calendar) nc.clone();
             dc.add(Calendar.DAY_OF_MONTH, d - realDow);
-            boolean hasCls = S.inTerm(w) && !S.coursesOn(d, w).isEmpty();
+            boolean hasCls = false;
+            if (S.inTerm(w)) {
+                ArrayList<Store.Course> dayList = S.coursesOn(d, w);
+                for (int k = 0; k < dayList.size(); k++) {
+                    if (!S.isCancelled(dayList.get(k), w)) {
+                        hasCls = true;
+                        break;
+                    }
+                }
+            }
 
             LinearLayout cell = Ui.col(this);
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -3034,6 +3044,8 @@ public class MainActivity extends Activity {
         e.setText(value);
         e.setInputType(inputType);
         e.setTextSize(15f);
+        e.setTextColor(cText);
+        e.setHintTextColor(cText3);
         e.setBackground(Ui.bg(Theme.fillSoft(), 10));
         e.setPadding(Ui.dp(12), Ui.dp(11), Ui.dp(12), Ui.dp(11));
         e.setIncludeFontPadding(false);
@@ -3205,6 +3217,7 @@ public class MainActivity extends Activity {
             bs.addButton(this, "删除", false, true, new View.OnClickListener() {
                 public void onClick(View v) {
                     S.courses.remove(existing);
+                    S.clearPatchesFor(existing.id);
                     S.demo = false;
                     S.save();
                     bs.dismiss();
@@ -4825,26 +4838,38 @@ public class MainActivity extends Activity {
     private void importJson(String raw) {
         try {
             String txt = raw.trim();
-            // 备份里带回来的主题档位（老备份没有这个字段，-1 表示别动当前设置）
+            // 备份里带回来的主题档位与强调色（老备份没有这两个字段，-1 表示别动当前设置）
             int themeMode = -1;
+            int accentIndex = -1;
             try {
-                themeMode = new JSONObject(txt).optInt("themeMode", -1);
+                JSONObject meta = new JSONObject(txt);
+                themeMode = meta.optInt("themeMode", -1);
+                accentIndex = meta.optInt("accentIndex", -1);
             } catch (Exception ignore) {
                 /* 不是对象或格式不对，就当没带 */
             }
             getSharedPreferences("kcb", MODE_PRIVATE).edit().putString("data", txt).apply();
             S.load();
             S.save();
-            String extra = "";
+            boolean themeChanged = false;
             if (themeMode >= Theme.MODE_SYSTEM && themeMode <= Theme.MODE_DARK
                     && themeMode != Theme.mode()) {
                 Theme.setMode(this, themeMode);
+                themeChanged = true;
+            }
+            if (accentIndex >= 0 && accentIndex < Theme.ACCENT_NAMES.length
+                    && accentIndex != Theme.accentIndex()) {
+                Theme.setAccent(this, accentIndex);
+                themeChanged = true;
+            }
+            String extra = "";
+            if (themeChanged) {
                 reloadColors();
                 applyWindowTheme();
                 setContentView(buildShell());
                 applySecureScreen();
                 Store.refreshSideEffectsAsync(this);
-                extra = "，主题已跟着恢复";
+                extra = "，外观主题已跟着恢复";
             }
             toast("已导入 " + S.courses.size() + " 门课" + extra);
             showTab(tab);

@@ -292,6 +292,7 @@ public class Store {
         public int totalWeeks = 18;
         public ArrayList<Course> courses = new ArrayList<Course>();
         public LinkedHashMap<String, String> dayOverrides = new LinkedHashMap<String, String>();
+        public LinkedHashMap<String, CoursePatch> coursePatches = new LinkedHashMap<String, CoursePatch>();
     }
 
     /** 轻量考试倒计时条目（考完自动归档隐藏，不打扰日常课表） */
@@ -963,6 +964,7 @@ public class Store {
         p.totalWeeks = totalWeeks;
         for (int i = 0; i < courses.size(); i++) p.courses.add(courses.get(i).copy());
         p.dayOverrides.putAll(dayOverrides);
+        p.coursePatches = copyPatches(coursePatches);
         return p;
     }
 
@@ -974,9 +976,26 @@ public class Store {
         courses.clear();
         for (int i = 0; i < p.courses.size(); i++) courses.add(p.courses.get(i).copy());
         dayOverrides.clear();
-        dayOverrides.putAll(p.dayOverrides);
+        if (p.dayOverrides != null) dayOverrides.putAll(p.dayOverrides);
+        coursePatches.clear();
+        if (p.coursePatches != null) coursePatches.putAll(copyPatches(p.coursePatches));
         demo = false;
         fitSections();
+    }
+
+    private static LinkedHashMap<String, CoursePatch> copyPatches(LinkedHashMap<String, CoursePatch> src) {
+        LinkedHashMap<String, CoursePatch> out = new LinkedHashMap<String, CoursePatch>();
+        if (src == null) return out;
+        for (Map.Entry<String, CoursePatch> e : src.entrySet()) {
+            CoursePatch v = e.getValue();
+            if (v == null || v.isEmpty()) continue;
+            CoursePatch cp = new CoursePatch();
+            cp.room = v.room;
+            cp.cancelled = v.cancelled;
+            cp.note = v.note;
+            out.put(e.getKey(), cp);
+        }
+        return out;
     }
 
     public ScheduleProfile createProfile(String name, boolean copyCurrent) {
@@ -991,6 +1010,7 @@ public class Store {
         if (copyCurrent) {
             for (int i = 0; i < courses.size(); i++) created.courses.add(courses.get(i).copy());
             created.dayOverrides.putAll(dayOverrides);
+            created.coursePatches = copyPatches(coursePatches);
         }
         applyProfile(created);
         save();
@@ -1130,6 +1150,16 @@ public class Store {
         if (c == null) return "";
         CoursePatch p = patchOf(c.id, week);
         return p == null ? "" : p.note;
+    }
+
+    /** 删除课程时清理其关联的所有单周临时调整，避免残留无效键 */
+    public void clearPatchesFor(String courseId) {
+        if (courseId == null || courseId.length() == 0) return;
+        String suffix = ":" + courseId;
+        Iterator<String> it = coursePatches.keySet().iterator();
+        while (it.hasNext()) {
+            if (it.next().endsWith(suffix)) it.remove();
+        }
     }
 
     /** 通过好友分享口令导入为独立对比课表档案（不覆盖当前正在使用的课表） */
@@ -1447,6 +1477,9 @@ public class Store {
             j.put("totalWeeks", p.totalWeeks);
             j.put("courses", coursesToJson(p.courses));
             j.put("dayOverrides", overridesToJson(p.dayOverrides));
+            if (p.coursePatches != null && !p.coursePatches.isEmpty()) {
+                j.put("coursePatches", patchesToJson(p.coursePatches));
+            }
             arr.put(j);
         }
         return arr;
@@ -1465,6 +1498,7 @@ public class Store {
             p.totalWeeks = j.optInt("totalWeeks", 18);
             p.courses = coursesFromJson(j.optJSONArray("courses"));
             p.dayOverrides = overridesFromJson(j.optJSONObject("dayOverrides"));
+            p.coursePatches = patchesFromJson(j.optJSONObject("coursePatches"));
             out.add(p);
         }
         return out;
@@ -1703,6 +1737,7 @@ public class Store {
         try {
             JSONObject o = new JSONObject(json);
             o.put("themeMode", Theme.mode());
+            o.put("accentIndex", Theme.accentIndex());
             return o.toString();
         } catch (Exception e) {
             return json;

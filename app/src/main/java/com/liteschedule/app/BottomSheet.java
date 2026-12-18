@@ -102,12 +102,17 @@ public class BottomSheet {
         if (cancelable) attachDragToDismiss(dragHeader);
         sheet.addView(dragHeader);
 
+        final int screenH = a.getResources().getDisplayMetrics().heightPixels;
+        final int baseMaxH = Math.round(screenH * 0.64f);
+        final int[] curMaxH = new int[]{baseMaxH};
+        final ScrollView[] svRef = new ScrollView[1];
+
         body = Ui.colFull(a);
         if (scrollable) {
             ScrollView sv = new ScrollView(a);
+            svRef[0] = sv;
             sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
             sv.addView(body);
-            final int maxH = Math.round(a.getResources().getDisplayMetrics().heightPixels * 0.64f);
             LinearLayout.LayoutParams svLp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             svLp.topMargin = Ui.dp(14);
             sv.setLayoutParams(svLp);
@@ -115,10 +120,13 @@ public class BottomSheet {
                 @Override
                 public void onLayoutChange(View v, int l, int t, int r, int b,
                                            int ol, int ot, int or, int ob) {
-                    if (b - t > maxH) {
+                    int limit = curMaxH[0];
+                    if (b - t > limit) {
                         ViewGroup.LayoutParams lp = v.getLayoutParams();
-                        lp.height = maxH;
-                        v.setLayoutParams(lp);
+                        if (lp.height != limit) {
+                            lp.height = limit;
+                            v.setLayoutParams(lp);
+                        }
                     }
                 }
             });
@@ -144,8 +152,24 @@ public class BottomSheet {
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public android.view.WindowInsets onApplyWindowInsets(View v, android.view.WindowInsets insets) {
+                int topInset = insets.getSystemWindowInsetTop();
                 int bottomInset = insets.getSystemWindowInsetBottom();
                 sheet.setPadding(Ui.dp(20), Ui.dp(8), Ui.dp(20), Ui.dp(20) + bottomInset);
+                // 键盘弹起时动态收敛可滚动区高度，避免抽屉顶部被顶出屏幕上沿
+                if (svRef[0] != null) {
+                    int totalH = v.getHeight() > 0 ? v.getHeight() : screenH;
+                    int avail = Math.max(Ui.dp(140), totalH - topInset - bottomInset - Ui.dp(190));
+                    int nextMax = Math.min(baseMaxH, avail);
+                    if (nextMax != curMaxH[0]) {
+                        curMaxH[0] = nextMax;
+                        ViewGroup.LayoutParams lp = svRef[0].getLayoutParams();
+                        if (lp.height > nextMax || (lp.height > 0 && bottomInset < Ui.dp(100))) {
+                            lp.height = (bottomInset < Ui.dp(100))
+                                    ? ViewGroup.LayoutParams.WRAP_CONTENT : nextMax;
+                            svRef[0].setLayoutParams(lp);
+                        }
+                    }
+                }
                 return insets;
             }
         });
@@ -393,9 +417,10 @@ public class BottomSheet {
         return row;
     }
 
-    /** 零依赖原生感胶囊滑块开关（轨道渐变 + 白色圆点 190ms 丝滑滑动） */
+    /** 零依赖原生感胶囊滑块开关（轨道渐变 + 滑块圆点 190ms 丝滑滑动，深浅色均高对比） */
     public static class SwitchPill extends FrameLayout {
         private final GradientDrawable track;
+        private final GradientDrawable thumbBg;
         private final View thumb;
         private final float travel;
         private float progress;
@@ -412,8 +437,10 @@ public class BottomSheet {
             this.track.setCornerRadius(Ui.dp(13));
             setBackground(track);
 
+            this.thumbBg = new GradientDrawable();
+            this.thumbBg.setShape(GradientDrawable.OVAL);
             thumb = new View(c);
-            thumb.setBackground(Ui.bg(Color.WHITE, 10));
+            thumb.setBackground(thumbBg);
             thumb.setElevation(Ui.dp(1.5f));
             FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(Ui.dp(20), Ui.dp(20));
             tlp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
@@ -450,8 +477,10 @@ public class BottomSheet {
         private void applyVisual(float p) {
             int offCol = Theme.c("#D4D9E1", "#353B45");
             int onCol = Theme.accent();
-            int col = blendColor(offCol, onCol, p);
-            track.setColor(col);
+            track.setColor(blendColor(offCol, onCol, p));
+            int offThumb = Theme.dark() ? 0xFFDCE1EA : Color.WHITE;
+            int onThumb = Theme.accentOn();
+            thumbBg.setColor(blendColor(offThumb, onThumb, p));
             thumb.setTranslationX(travel * p);
             float bump = 1f + 0.08f * (float) Math.sin(p * Math.PI);
             thumb.setScaleX(bump);

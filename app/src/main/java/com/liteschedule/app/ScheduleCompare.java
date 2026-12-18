@@ -40,9 +40,9 @@ public class ScheduleCompare {
         for (int day = 1; day <= 7; day++) {
             boolean[] busy = new boolean[rows + 1];
 
-            // 1. 当前课表占用（含调休覆写）
+            // 1. 当前课表占用（含调休覆写，自动跳过本周停课课程）
             ArrayList<Store.Course> c1 = active.coursesOn(day, week);
-            markBusy(busy, c1, rows);
+            markBusyActive(busy, active, c1, week, rows);
 
             // 2. 对比课表占用（含对比课表自己的调休覆写）
             ArrayList<Store.Course> c2 = coursesOfProfile(active, other, day, week);
@@ -63,6 +63,18 @@ public class ScheduleCompare {
             }
         }
         return out;
+    }
+
+    private static void markBusyActive(boolean[] busy, Store active,
+                                       ArrayList<Store.Course> list, int week, int rows) {
+        if (list == null) return;
+        for (int i = 0; i < list.size(); i++) {
+            Store.Course c = list.get(i);
+            if (active.isCancelled(c, week)) continue;
+            int a = Math.max(1, c.from);
+            int b = Math.min(rows, c.to);
+            for (int r = a; r <= b; r++) busy[r] = true;
+        }
     }
 
     private static void markBusy(boolean[] busy, ArrayList<Store.Course> list, int rows) {
