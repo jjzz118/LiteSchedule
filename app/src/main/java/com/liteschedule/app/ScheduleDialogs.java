@@ -3,6 +3,9 @@ package com.liteschedule.app;
 import android.app.Activity;
 import android.app.DatePickerDialog;
 import android.app.TimePickerDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.text.InputType;
@@ -483,19 +486,22 @@ public class ScheduleDialogs {
         if (s.profiles.isEmpty()) {
             final BottomSheet bs = BottomSheet.create(a, "双人共同空闲对比",
                     "需要至少 2 份课表才能寻找两人的共同空闲时段", false, true);
-            TextView tip = Ui.tv(a, "你可以新建一份舍友、同学或对象的课表（手动录入或导入），随后一键找出这周两人都有空的时段，约饭约自习不犯愁。",
+            TextView tip = Ui.tv(a, "让好友在「设置 → 好友课表口令」里复制口令发给你，直接粘贴导入就能找出两人本周所有共同空档；也可以手动新建一份课表。",
                     13f, Theme.text2(), false);
             tip.setLineSpacing(Ui.dp(4), 1f);
             tip.setBackground(Ui.bg(Theme.fillSoft(), 14));
             tip.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(14));
             bs.body.addView(tip);
-            bs.addButton(a, "关闭", false, false, new View.OnClickListener() {
-                public void onClick(View v) { bs.dismiss(); }
-            });
-            bs.addButton(a, "+ 新建第二份课表", true, false, new View.OnClickListener() {
+            bs.addButton(a, "+ 手动新建", false, false, new View.OnClickListener() {
                 public void onClick(View v) {
                     bs.dismiss();
                     showCreateProfileDialog(a, s, onProfileChanged);
+                }
+            });
+            bs.addButton(a, "导入好友口令", true, false, new View.OnClickListener() {
+                public void onClick(View v) {
+                    bs.dismiss();
+                    showImportShareCodeDialog(a, s, week, onCompare, onProfileChanged);
                 }
             });
             bs.show();
@@ -580,6 +586,235 @@ public class ScheduleDialogs {
                         }
                     });
         }
+        bs.show();
+    }
+
+    /* ================= 单节课本周临时调整与课程便签 ================= */
+
+    public static void showCoursePatchDialog(
+            final Activity a, final Store s, final Store.Course c,
+            final int week, final OnChanged cb) {
+        if (c == null) return;
+        final Store.CoursePatch cur = s.patchOf(c, week);
+        final boolean hasExisting = cur != null && !cur.isEmpty();
+        final boolean[] cancelState = new boolean[]{cur != null && cur.cancelled};
+
+        final BottomSheet bs = BottomSheet.create(a,
+                "第 " + week + " 周调整 · " + c.name,
+                "仅对第 " + week + " 周生效，下周自动恢复原课表",
+                false, true);
+
+        final EditText etRoom = makeEditText(a,
+                cur != null ? cur.room : "",
+                "本周临时教室（留空沿用" + (c.room != null && c.room.length() > 0 ? ("：" + c.room) : "原教室") + "）");
+        bs.body.addView(etRoom);
+
+        final EditText etNote = makeEditText(a,
+                cur != null ? cur.note : "",
+                "本周便签（选填，如：交实验报告 / 带计算器）");
+        LinearLayout.LayoutParams nlp = Ui.full();
+        nlp.topMargin = Ui.dp(10);
+        bs.body.addView(etNote, nlp);
+
+        final LinearLayout cancelHost = Ui.col(a);
+        LinearLayout.LayoutParams clp = Ui.full();
+        clp.topMargin = Ui.dp(10);
+        bs.body.addView(cancelHost, clp);
+
+        final Runnable[] renderCancel = new Runnable[1];
+        renderCancel[0] = new Runnable() {
+            public void run() {
+                cancelHost.removeAllViews();
+                cancelHost.addView(BottomSheet.optionRow(a,
+                        cancelState[0] ? "本周已标记停课" : "标记本周停课",
+                        cancelState[0]
+                                ? "今日页、桌面卡片与课前提醒将跳过本节课（点此取消）"
+                                : "仅本周划掉不计入进度与提醒，不影响后续周次",
+                        cancelState[0],
+                        new View.OnClickListener() {
+                            public void onClick(View v) {
+                                cancelState[0] = !cancelState[0];
+                                renderCancel[0].run();
+                            }
+                        }));
+            }
+        };
+        renderCancel[0].run();
+
+        if (hasExisting) {
+            bs.addButton(a, "恢复原状", false, true, new View.OnClickListener() {
+                public void onClick(View v) {
+                    s.setCoursePatch(c, week, "", false, "");
+                    s.save();
+                    bs.dismiss();
+                    Toast.makeText(a, "已恢复第 " + week + " 周原课程安排", Toast.LENGTH_SHORT).show();
+                    if (cb != null) cb.refresh();
+                }
+            });
+        } else {
+            bs.addButton(a, "取消", false, false, new View.OnClickListener() {
+                public void onClick(View v) { bs.dismiss(); }
+            });
+        }
+        bs.addButton(a, "保存本周调整", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                s.setCoursePatch(c, week,
+                        etRoom.getText().toString(),
+                        cancelState[0],
+                        etNote.getText().toString());
+                s.save();
+                bs.dismiss();
+                Toast.makeText(a, "已保存第 " + week + " 周调整", Toast.LENGTH_SHORT).show();
+                if (cb != null) cb.refresh();
+            }
+        });
+        bs.show();
+    }
+
+    /* ================= 好友课表口令互传（LS1:...） ================= */
+
+    public static void showShareCodeExchange(
+            final Activity a, final Store s, final int week,
+            final OnCompareSelect onCompare, final OnChanged cb) {
+        final BottomSheet bs = BottomSheet.create(a, "好友课表口令",
+                "纯本地离线压缩口令，发给对象或舍友即可一键导入对比空闲", false, true);
+
+        bs.body.addView(BottomSheet.optionRow(a,
+                "复制我的课表口令",
+                "包含「" + s.activeProfileName + "」的 " + s.courses.size() + " 门课与开学周次",
+                false,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        if (s.courses.isEmpty()) {
+                            Toast.makeText(a, "当前课表还没有课程，先导入或添加课程吧", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        try {
+                            String code = ScheduleCodec.encode(s);
+                            String text = "【轻课表口令】" + s.activeProfileName
+                                    + "（共 " + s.courses.size() + " 门课）\n"
+                                    + code + "\n复制整段消息，在轻课表「好友课表口令」里粘贴即可导入对比空闲";
+                            ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
+                            if (cm != null) {
+                                cm.setPrimaryClip(ClipData.newPlainText("LiteSchedule", text));
+                            }
+                            bs.dismiss();
+                            Toast.makeText(a, "课表口令已复制，可直接发给好友", Toast.LENGTH_SHORT).show();
+                        } catch (Exception e) {
+                            Toast.makeText(a, "生成口令失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    }
+                }));
+
+        bs.body.addView(BottomSheet.optionRow(a,
+                "发送给微信 / QQ 好友",
+                "调用系统分享把口令直接发出去",
+                false,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        if (s.courses.isEmpty()) {
+                            Toast.makeText(a, "当前课表还没有课程", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        try {
+                            String code = ScheduleCodec.encode(s);
+                            String text = "【轻课表口令】" + s.activeProfileName
+                                    + "（共 " + s.courses.size() + " 门课）\n"
+                                    + code + "\n复制整段消息，在轻课表「好友课表口令」里粘贴即可导入对比空闲";
+                            Intent share = new Intent(Intent.ACTION_SEND);
+                            share.setType("text/plain");
+                            share.putExtra(Intent.EXTRA_TEXT, text);
+                            bs.dismiss();
+                            a.startActivity(Intent.createChooser(share, "分享轻课表口令"));
+                        } catch (Exception e) {
+                            Toast.makeText(a, "分享失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    }
+                }));
+
+        bs.body.addView(BottomSheet.optionRow(a,
+                "导入好友课表口令",
+                "自动识别剪贴板中的 LS1: 口令，存为独立课表档案",
+                false,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        bs.dismiss();
+                        showImportShareCodeDialog(a, s, week, onCompare, cb);
+                    }
+                }));
+
+        bs.addButton(a, "关闭", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        bs.show();
+    }
+
+    public static void showImportShareCodeDialog(
+            final Activity a, final Store s, final int week,
+            final OnCompareSelect onCompare, final OnChanged cb) {
+        String detected = "";
+        try {
+            ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null
+                    && cm.getPrimaryClip().getItemCount() > 0) {
+                CharSequence cs = cm.getPrimaryClip().getItemAt(0).coerceToText(a);
+                if (cs != null && ScheduleCodec.extractCode(cs.toString()) != null) {
+                    detected = cs.toString();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        final BottomSheet bs = BottomSheet.create(a, "导入好友口令",
+                detected.length() > 0
+                        ? "已自动识别剪贴板里的轻课表口令，不会覆盖你自己的课表"
+                        : "粘贴好友发来的整段消息或 LS1: 口令，将存为独立课表档案",
+                false, true);
+
+        final EditText etCode = makeEditText(a, detected, "粘贴包含 LS1:... 的消息");
+        etCode.setSingleLine(false);
+        etCode.setMinLines(2);
+        etCode.setMaxLines(4);
+        bs.body.addView(etCode);
+
+        final EditText etNick = makeEditText(a, "", "备注名称（选填，例如：舍友 / TA 的课表）");
+        LinearLayout.LayoutParams nlp = Ui.full();
+        nlp.topMargin = Ui.dp(10);
+        bs.body.addView(etNick, nlp);
+
+        bs.addButton(a, "仅导入保存", false, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                try {
+                    ScheduleCodec.Decoded d = ScheduleCodec.decode(etCode.getText().toString());
+                    Store.ScheduleProfile p = s.importDecodedProfile(d, etNick.getText().toString());
+                    s.save();
+                    bs.dismiss();
+                    Toast.makeText(a, "已导入「" + p.name + "」（" + p.courses.size() + " 门课）",
+                            Toast.LENGTH_SHORT).show();
+                    if (cb != null) cb.refresh();
+                } catch (Exception e) {
+                    Toast.makeText(a, "导入失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+
+        bs.addButton(a, onCompare != null ? "导入并对比空闲" : "确定导入", true, false,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        try {
+                            ScheduleCodec.Decoded d = ScheduleCodec.decode(etCode.getText().toString());
+                            Store.ScheduleProfile p = s.importDecodedProfile(d, etNick.getText().toString());
+                            s.save();
+                            bs.dismiss();
+                            Toast.makeText(a, "已导入「" + p.name + "」，共 " + p.courses.size() + " 门课",
+                                    Toast.LENGTH_SHORT).show();
+                            if (cb != null) cb.refresh();
+                            if (onCompare != null) onCompare.onSelect(p);
+                        } catch (Exception e) {
+                            Toast.makeText(a, "导入失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
         bs.show();
     }
 

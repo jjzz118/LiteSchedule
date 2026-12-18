@@ -250,4 +250,85 @@ public class ScheduleFeaturesTest {
         assertEquals("2026-03-09", Store.fmt(s.dateOf(2, 1)));
         assertEquals(1, s.weekOf(s.dateOf(1, 5)));
     }
+
+    @Test
+    public void coursePatch_isolatesTemporaryRoomCancelAndNotePerWeek() {
+        Store s = createMemoryStore();
+        ArrayList<Store.Course> monW1 = s.coursesOn(1, 1);
+        assertTrue(monW1.size() >= 2);
+        Store.Course math = monW1.get(0); // 高等数学 08:30-10:05 教三-201
+        Store.Course eng = monW1.get(1);  // 大学英语 10:25-12:00 外语楼-105
+
+        // Week 1 only: move math to temp room + attach homework note
+        s.setCoursePatch(math, 1, "实验楼-402", false, "带高数作业本");
+        assertEquals("实验楼-402", s.effectiveRoom(math, 1));
+        assertEquals("教三-201", s.effectiveRoom(math, 2)); // Week 2 auto-reverts
+        assertEquals("带高数作业本", s.noteOf(math, 1));
+        assertEquals("", s.noteOf(math, 2));
+        assertFalse(s.isCancelled(math, 1));
+
+        // Widget & ReminderReceiver pick up the temporary room on Week 1
+        Calendar c = Calendar.getInstance();
+        c.set(2026, Calendar.SEPTEMBER, 7, 7, 30, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        Widget.State wSt = Widget.state(s, c.getTimeInMillis());
+        assertEquals("高等数学", wSt.title);
+        assertEquals("实验楼-402", wSt.room);
+
+        s.reminderMinutes = 15;
+        ReminderReceiver.NextReminder nr = ReminderReceiver.nextReminder(s, c.getTimeInMillis());
+        assertNotNull(nr);
+        assertEquals("实验楼-402", nr.room);
+
+        // Cancel math on Week 1 only -> Widget, nextUp, and Reminder skip straight to 大学英语
+        s.setCoursePatch(math, 1, "", true, "");
+        assertTrue(s.isCancelled(math, 1));
+        assertFalse(s.isCancelled(math, 2));
+
+        Widget.State afterCancel = Widget.state(s, c.getTimeInMillis());
+        assertEquals("大学英语", afterCancel.title);
+        assertEquals("外语楼-105", afterCancel.room);
+        assertEquals(1, afterCancel.daySegs.size());
+
+        ReminderReceiver.NextReminder nr2 = ReminderReceiver.nextReminder(s, c.getTimeInMillis());
+        assertNotNull(nr2);
+        assertEquals("大学英语", nr2.course.name);
+
+        Store.NextUp nu = s.nextUp(c.getTime());
+        assertNotNull(nu);
+        assertEquals("大学英语", nu.course.name);
+        assertEquals(eng.id, nu.course.id);
+
+        // Clearing patch restores clean state
+        s.setCoursePatch(math, 1, "", false, "");
+        assertNull(s.patchOf(math, 1));
+        assertEquals("教三-201", s.effectiveRoom(math, 1));
+    }
+
+    @Test
+    public void scheduleCodec_roundTripsCompactShareCodeAndImportsFriendProfile() throws Exception {
+        Store s = createMemoryStore();
+        s.activeProfileName = "测试主课表";
+        String code = ScheduleCodec.encode(s);
+        assertTrue(code.startsWith(ScheduleCodec.PREFIX));
+
+        String chatMsg = "这是我的课表，粘贴就能对比空闲：\n" + code + "\n快来试试";
+        String extracted = ScheduleCodec.extractCode(chatMsg);
+        assertNotNull(extracted);
+        assertEquals(code, ScheduleCodec.PREFIX + extracted);
+
+        ScheduleCodec.Decoded decoded = ScheduleCodec.decode(chatMsg);
+        assertEquals("测试主课表", decoded.name);
+        assertEquals(s.termStart, decoded.termStart);
+        assertEquals(s.totalWeeks, decoded.totalWeeks);
+        assertEquals(s.courses.size(), decoded.courses.size());
+        assertEquals(s.courses.get(0).name, decoded.courses.get(0).name);
+
+        int beforeProfiles = s.profileCount();
+        Store.ScheduleProfile imported = s.importDecodedProfile(decoded, "好友小李");
+        assertEquals(beforeProfiles + 1, s.profileCount());
+        assertEquals("好友小李", imported.name);
+        assertEquals(s.courses.size(), imported.courses.size());
+        assertFalse(ScheduleCompare.findCommonFree(s, imported, 1).isEmpty());
+    }
 }

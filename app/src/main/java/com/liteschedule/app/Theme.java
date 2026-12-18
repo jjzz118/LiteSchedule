@@ -3,6 +3,7 @@ package com.liteschedule.app;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.os.Build;
 
 /**
  * 浅色 / 深色两套取值 + 5 套精选主题强调色盘。
@@ -16,9 +17,11 @@ public class Theme {
     public static final int MODE_LIGHT = 1;
     public static final int MODE_DARK = 2;
 
-    public static final String[] ACCENT_NAMES = {"克莱因蓝", "森林绿", "暖琥珀", "薰衣草紫", "极简石墨"};
-    private static final String[] ACCENT_LIGHT = {"#3B6FE0", "#248A5E", "#C6721A", "#7B52C7", "#2A2F36"};
-    private static final String[] ACCENT_DARK  = {"#6E9BFF", "#4CC38A", "#F0A44B", "#AE87F5", "#DCE1EA"};
+    /** 下标 5 为 Android 12+ 系统壁纸动态取色（旧系统自动回退克莱因蓝） */
+    public static final int ACCENT_DYNAMIC = 5;
+    public static final String[] ACCENT_NAMES = {"克莱因蓝", "森林绿", "暖琥珀", "薰衣草紫", "极简石墨", "壁纸取色"};
+    private static final String[] ACCENT_LIGHT = {"#3B6FE0", "#248A5E", "#C6721A", "#7B52C7", "#2A2F36", "#3B6FE0"};
+    private static final String[] ACCENT_DARK  = {"#6E9BFF", "#4CC38A", "#F0A44B", "#AE87F5", "#DCE1EA", "#6E9BFF"};
 
     private static final String PREF = "kcb";
     private static final String KEY = "themeMode";
@@ -27,13 +30,36 @@ public class Theme {
     private static boolean dark = false;
     private static int mode = MODE_SYSTEM;
     private static int accentIdx = 0;
+    private static int dynamicLight = 0xFF3B6FE0;
+    private static int dynamicDark = 0xFF6E9BFF;
+    private static boolean hasDynamic = false;
 
     public static void init(Context c) {
         mode = readMode(c);
         accentIdx = readAccent(c);
+        loadDynamicAccent(c);
         dark = (mode == MODE_LIGHT) ? false
                 : (mode == MODE_DARK) ? true
                 : systemDark(c);
+    }
+
+    private static void loadDynamicAccent(Context c) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                dynamicLight = c.getResources().getColor(android.R.color.system_accent1_600, null);
+                dynamicDark = c.getResources().getColor(android.R.color.system_accent1_200, null);
+                hasDynamic = true;
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        hasDynamic = false;
+        dynamicLight = 0xFF3B6FE0;
+        dynamicDark = 0xFF6E9BFF;
+    }
+
+    public static boolean supportsDynamicColor() {
+        return Build.VERSION.SDK_INT >= 31 && hasDynamic;
     }
 
     /** 用户选的档位：0 跟随系统 / 1 浅色 / 2 深色 */
@@ -118,6 +144,9 @@ public class Theme {
 
     public static int accentOf(int idx) {
         int i = Math.max(0, Math.min(ACCENT_LIGHT.length - 1, idx));
+        if (i == ACCENT_DYNAMIC && hasDynamic) {
+            return dark ? dynamicDark : dynamicLight;
+        }
         return c(ACCENT_LIGHT[i], ACCENT_DARK[i]);
     }
 

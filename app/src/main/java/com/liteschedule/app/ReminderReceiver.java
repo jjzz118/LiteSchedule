@@ -34,15 +34,23 @@ public class ReminderReceiver extends BroadcastReceiver {
         public final String startTime;
         public final String endTime;
         public final int minutesBefore;
+        public final String room;
 
         public NextReminder(long triggerAtMs, long classEndMs, Store.Course course,
                             String startTime, String endTime, int minutesBefore) {
+            this(triggerAtMs, classEndMs, course, startTime, endTime, minutesBefore,
+                    course != null && course.room != null ? course.room : "");
+        }
+
+        public NextReminder(long triggerAtMs, long classEndMs, Store.Course course,
+                            String startTime, String endTime, int minutesBefore, String room) {
             this.triggerAtMs = triggerAtMs;
             this.classEndMs = classEndMs;
             this.course = course;
             this.startTime = startTime;
             this.endTime = endTime;
             this.minutesBefore = minutesBefore;
+            this.room = room == null ? "" : room;
         }
     }
 
@@ -63,6 +71,7 @@ public class ReminderReceiver extends BroadcastReceiver {
             ArrayList<Store.Course> list = s.coursesOn(dow, week);
             for (int i = 0; i < list.size(); i++) {
                 Store.Course c = list.get(i);
+                if (s.isCancelled(c, week)) continue;
                 int startMin = s.startMin(c);
                 Calendar triggerCal = (Calendar) dayCal.clone();
                 triggerCal.add(Calendar.MINUTE, startMin - leadMin);
@@ -72,7 +81,8 @@ public class ReminderReceiver extends BroadcastReceiver {
                     endCal.add(Calendar.MINUTE, s.endMin(c));
                     int idxA = Math.max(0, Math.min(s.ps.length - 1, c.from - 1));
                     int idxB = Math.max(0, Math.min(s.pe.length - 1, c.to - 1));
-                    return new NextReminder(triggerAt, endCal.getTimeInMillis(), c, s.ps[idxA], s.pe[idxB], leadMin);
+                    return new NextReminder(triggerAt, endCal.getTimeInMillis(), c,
+                            s.ps[idxA], s.pe[idxB], leadMin, s.effectiveRoom(c, week));
                 }
             }
         }
@@ -96,8 +106,8 @@ public class ReminderReceiver extends BroadcastReceiver {
             if (am == null) return;
 
             // 出发态灵动通知：优先把「教室」放在最显眼位置，锁屏一眼看清
-            String roomPart = (nr.course.room != null && nr.course.room.trim().length() > 0)
-                    ? (nr.course.room.trim() + " · ") : "";
+            String roomPart = (nr.room != null && nr.room.trim().length() > 0)
+                    ? (nr.room.trim() + " · ") : "";
             String title = nr.minutesBefore + " 分钟后 · " + roomPart + nr.course.name;
             String body = Store.periodText(nr.course) + "  " + nr.startTime + "–" + nr.endTime
                     + (nr.course.teacher != null && nr.course.teacher.trim().length() > 0

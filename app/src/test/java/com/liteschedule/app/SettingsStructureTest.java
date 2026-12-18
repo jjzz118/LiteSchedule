@@ -38,9 +38,9 @@ public class SettingsStructureTest {
 
         String[] requiredEntries = {
                 "切换课表", "管理课程", "第 1 周周一", "学期总周数", "作息方案", "调休 / 停课", "课前提醒",
-                "考试倒计时", "双人共同空闲",
-                "从教务系统导入", "立即更新课表", "每次打开自动更新", "手动数据接口",
-                "深浅色", "课表字号", "显示非本周课程", "桌面卡片样式", "桌面卡片风格", "添加到桌面",
+                "考试倒计时", "双人共同空闲", "好友课表口令", "复制日程", "本周调整 / 便签",
+                "从教务系统导入", "立即更新课表", "每次打开自动更新", "手动配置 cURL / JSON 接口",
+                "深浅色", "课表字号", "显示非本周课程", "桌面卡片样式", "卡片字号与边距", "添加到桌面",
                 "导出 / 导入数据", "导出为系统日历（.ics）", "防截屏 / 隐藏最近任务预览",
                 "隐私与已保存凭据", "检查新版本", "每次打开自动检查更新", "清除全部本地数据"
         };
@@ -51,8 +51,13 @@ public class SettingsStructureTest {
         assertTrue("2-tab floating dock should have 2 slots",
                 src.contains("new ImageView[2]") && src.contains("ic_settings"));
 
+        String themeSrc = readSrc("Theme.java");
         assertTrue("Theme and Store should share the same preferences file",
-                readSrc("Theme.java").contains("\"kcb\"") && readSrc("Store.java").contains("\"kcb\""));
+                themeSrc.contains("\"kcb\"") && readSrc("Store.java").contains("\"kcb\""));
+        assertTrue("Theme should include Android 12+ dynamic wallpaper accent",
+                themeSrc.contains("ACCENT_DYNAMIC") && themeSrc.contains("壁纸取色"));
+        assertTrue("ScheduleCodec should exist for offline share codes",
+                readSrc("ScheduleCodec.java").contains("LS1:"));
 
         Path resDrawable = resolveMainDir().resolve("res/drawable");
         assertTrue("Missing settings gear icon ic_settings.xml",

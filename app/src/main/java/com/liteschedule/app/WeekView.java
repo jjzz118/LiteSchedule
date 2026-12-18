@@ -28,6 +28,10 @@ public class WeekView extends View {
         void onClick(Store.Course c);
     }
 
+    public interface OnCourseLongClick {
+        void onLongClick(Store.Course c, int week);
+    }
+
     public interface OnWeekSwipe {
         /** delta: -1 上一周，+1 下一周 */
         void onSwipe(int delta);
@@ -49,6 +53,7 @@ public class WeekView extends View {
     private int week = 1;
     private int todayDow = 0;
     private OnCourseClick listener;
+    private OnCourseLongClick longClickListener;
     private OnWeekSwipe swipeListener;
     private OnWeekDrag dragListener;
     private OnEmptySlotClick emptyListener;
@@ -79,6 +84,19 @@ public class WeekView extends View {
     /** 屏幕坐标系起手点与时间：避免 translationX 改变本地 getX() 引发拖拽抖动 */
     private float downRawX, downRawY;
     private boolean dragging = false;
+    private boolean longPressed = false;
+    private final Runnable longPressRun = new Runnable() {
+        @Override
+        public void run() {
+            if (S == null || longClickListener == null || dragging || swipingWeek || didScale) return;
+            Store.Course hit = courseAt(downX + offX, downY + offY);
+            if (hit != null) {
+                longPressed = true;
+                Fx.haptic(WeekView.this);
+                longClickListener.onLongClick(hit, week);
+            }
+        }
+    };
     /** 未横向放大时的跟手翻周状态 */
     private boolean swipingWeek = false;
     private boolean dragHwLayer = false;
@@ -123,6 +141,7 @@ public class WeekView extends View {
             @Override
             public boolean onScaleBegin(ScaleGestureDetector d) {
                 if (S == null) return false;
+                cancelCourseLongPress();
                 panScroller.forceFinished(true);
                 clearDragLayer();
                 didScale = true;
@@ -157,6 +176,10 @@ public class WeekView extends View {
         });
     }
 
+    public void setOnCourseLongClick(OnCourseLongClick l) {
+        this.longClickListener = l;
+    }
+
     public void setOnWeekSwipe(OnWeekSwipe l) {
         this.swipeListener = l;
     }
@@ -185,6 +208,11 @@ public class WeekView extends View {
 
     public void setWeek(int w) {
         week = w;
+        rebuildCache();
+        invalidate();
+    }
+
+    public void refreshData() {
         rebuildCache();
         invalidate();
     }
@@ -448,8 +476,14 @@ public class WeekView extends View {
         float y1 = headH + co.to * rowH - Ui.dp(2);
         if (y1 <= y0) return;
 
-        int col = Theme.course(Color.parseColor(co.color));
-        boolean isLive = (day == todayDow && liveNowMin >= 0
+        boolean cancelled = S.isCancelled(co, week);
+        String effRoom = S.effectiveRoom(co, week);
+        String note = S.noteOf(co, week);
+        Store.CoursePatch patch = S.patchOf(co, week);
+        boolean hasPatchDot = note.length() > 0
+                || (patch != null && patch.room != null && patch.room.trim().length() > 0);
+        int col = cancelled ? Theme.c("#8F959E", "#6E747C") : Theme.course(Color.parseColor(co.color));
+        boolean isLive = !cancelled && (day == todayDow && liveNowMin >= 0
                 && liveNowMin >= S.startMin(co) && liveNowMin < S.endMin(co));
         float radius = Ui.dp(9);
 
@@ -464,7 +498,9 @@ public class WeekView extends View {
         rc.set(x0, y0, x1, y1);
         // 深色底上同样的透明度更看不清，块面稍微补一点
         fp.setStyle(Paint.Style.FILL);
-        int fillAlpha = isLive ? (Theme.dark() ? 76 : 48) : (Theme.dark() ? 46 : 30);
+        int fillAlpha = cancelled
+                ? (Theme.dark() ? 24 : 18)
+                : (isLive ? (Theme.dark() ? 76 : 48) : (Theme.dark() ? 46 : 30));
         fp.setColor(Color.argb(fillAlpha,
                 Color.red(col), Color.green(col), Color.blue(col)));
         c.drawRoundRect(rc, radius, radius, fp);
@@ -472,20 +508,29 @@ public class WeekView extends View {
         // 极淡同色描边，正在上的课加粗强调
         fp.setStyle(Paint.Style.STROKE);
         fp.setStrokeWidth(isLive ? Ui.dp(1.6f) : Math.max(1f, Ui.density * 0.75f));
-        fp.setColor(Color.argb(isLive ? (Theme.dark() ? 225 : 200) : (Theme.dark() ? 88 : 56),
+        int strokeAlpha = cancelled
+                ? (Theme.dark() ? 58 : 44)
+                : (isLive ? (Theme.dark() ? 225 : 200) : (Theme.dark() ? 88 : 56));
+        fp.setColor(Color.argb(strokeAlpha,
                 Color.red(col), Color.green(col), Color.blue(col)));
         c.drawRoundRect(rc, radius, radius, fp);
         fp.setStyle(Paint.Style.FILL);
 
         // 左侧圆角高光色条
         rc.set(x0 + Ui.dp(0.8f), y0 + Ui.dp(4), x0 + Ui.dp(3.4f), y1 - Ui.dp(4));
-        fp.setColor(col);
+        fp.setColor(cancelled ? Theme.soften(col, 0.45f) : col);
         c.drawRoundRect(rc, Ui.dp(2), Ui.dp(2), fp);
 
+        // 临时改教室或有课程便签时，右上角画一颗克制的暖琥珀提示点
+        if (hasPatchDot && (x1 - x0) >= Ui.dp(16) && (y1 - y0) >= Ui.dp(16)) {
+            fp.setColor(Theme.c("#E07B39", "#F5A664"));
+            c.drawCircle(x1 - Ui.dp(5f), y0 + Ui.dp(5.5f), Ui.dp(2.5f), fp);
+        }
+
         // 课程名（行数按可用高度定，字号由用户设定）
-        tp.setColor(cText);
+        tp.setColor(cancelled ? cText2 : cText);
         tp.setTextAlign(Paint.Align.LEFT);
-        tp.setTypeface(Typeface.DEFAULT_BOLD);
+        tp.setTypeface(cancelled ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
         tp.setTextSize(sp(9.5f * cs));
         float nameLine = tp.getTextSize() * 1.18f;
 
@@ -494,10 +539,11 @@ public class WeekView extends View {
         float maxW = (x1 - x0) - Ui.dp(9);
         if (maxW < Ui.dp(12)) maxW = Ui.dp(12);
 
+        String subText = cancelled ? "本周停课" : effRoom;
         tp.setTextSize(sp(8f * cs));
         float roomSize = sp(8f * cs);
         float roomLine = roomSize * 1.18f;
-        boolean hasRoom = co.room != null && co.room.length() > 0;
+        boolean hasRoom = subText != null && subText.length() > 0;
 
         float avail = (y1 - y0) - padT * 2;
         int maxName = (int) (avail / nameLine);
@@ -508,14 +554,16 @@ public class WeekView extends View {
         }
         if (maxName > 6) maxName = 6;
 
-        tp.setTypeface(Typeface.DEFAULT_BOLD);
+        tp.setTypeface(cancelled ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
+        tp.setStrikeThruText(cancelled);
         tp.setTextSize(sp(9.5f * cs));
-        tp.setColor(cText);
+        tp.setColor(cancelled ? cText2 : cText);
         float base = y0 + padT + tp.getTextSize() * 0.92f;
         int lines = drawWrap(c, co.name, tx, base, maxW, nameLine, maxName, tp);
+        tp.setStrikeThruText(false);
         tp.setTypeface(Typeface.DEFAULT);
 
-        // 教室：换行显示，空间不够就逐步缩小字号，尽量把名字完整放出来
+        // 教室 / 停课提示：换行显示，空间不够就逐步缩小字号，尽量把名字完整放出来
         if (!hasRoom) return;
         float used = lines * nameLine;
         float remain = avail - used;
@@ -528,13 +576,13 @@ public class WeekView extends View {
             tp.setTextSize(sp(rs));
             roomLine = tp.getTextSize() * 1.18f;
             canLines = (int) (remain / roomLine);
-            needLines = wrapCount(co.room, maxW, tp);
+            needLines = wrapCount(subText, maxW, tp);
             if (canLines >= needLines || rs <= 6f * cs + 0.05f) break;
             rs -= 0.4f;
         }
         if (canLines < 1) return;
-        tp.setColor(Theme.c("#7A818A", "#9AA0A8"));
-        drawWrap(c, co.room, tx, base + used + tp.getTextSize() * 0.9f,
+        tp.setColor(cancelled ? Theme.c("#B4BAC2", "#6E747C") : Theme.c("#7A818A", "#9AA0A8"));
+        drawWrap(c, subText, tx, base + used + tp.getTextSize() * 0.9f,
                 maxW, roomLine, Math.min(canLines, 3), tp);
     }
 
@@ -635,9 +683,14 @@ public class WeekView extends View {
         }
     }
 
+    private void cancelCourseLongPress() {
+        removeCallbacks(longPressRun);
+    }
+
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        cancelCourseLongPress();
         panScroller.forceFinished(true);
         clearDragLayer();
         recycleVelocity();
@@ -648,6 +701,7 @@ public class WeekView extends View {
         if (S == null) return false;
         scaleDetector.onTouchEvent(e);
         if (scaleDetector.isInProgress() || e.getPointerCount() > 1) {
+            cancelCourseLongPress();
             panScroller.forceFinished(true);
             clearDragLayer();
             didScale = true;
@@ -666,6 +720,7 @@ public class WeekView extends View {
                 animate().cancel();
                 panScroller.forceFinished(true);
                 clearDragLayer();
+                cancelCourseLongPress();
                 downX = lastX = e.getX();
                 downY = lastY = e.getY();
                 downRawX = e.getRawX();
@@ -673,12 +728,17 @@ public class WeekView extends View {
                 dragging = false;
                 swipingWeek = false;
                 didScale = false;
+                longPressed = false;
+                if (longClickListener != null) {
+                    postDelayed(longPressRun, ViewConfiguration.getLongPressTimeout());
+                }
                 return true;
             case MotionEvent.ACTION_MOVE:
-                if (didScale) return true;
+                if (didScale || longPressed) return true;
                 float rawDx = e.getRawX() - downRawX;
                 float rawDy = e.getRawY() - downRawY;
                 if (!dragging && (Math.abs(rawDx) > slop || Math.abs(rawDy) > slop)) {
+                    cancelCourseLongPress();
                     dragging = true;
                     lastX = e.getX();
                     lastY = e.getY();
@@ -710,6 +770,12 @@ public class WeekView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_UP:
+                cancelCourseLongPress();
+                if (longPressed) {
+                    longPressed = false;
+                    recycleVelocity();
+                    return true;
+                }
                 if (didScale) {
                     didScale = false;
                     recycleVelocity();
@@ -768,6 +834,8 @@ public class WeekView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_CANCEL:
+                cancelCourseLongPress();
+                longPressed = false;
                 recycleVelocity();
                 clearDragLayer();
                 if (swipingWeek) springBack();
@@ -802,6 +870,21 @@ public class WeekView extends View {
             return;
         }
         clickAt(x + offX, y + offY);
+    }
+
+    /** 按内容坐标定位课程（供点击与长按共用） */
+    private Store.Course courseAt(float cx, float cy) {
+        if (S == null || cx <= leftW || cy <= headH || cellW <= 0f || rowH <= 0f) return null;
+        int day = (int) ((cx - leftW) / cellW) + 1;
+        int row = (int) ((cy - headH) / rowH) + 1;
+        if (day < 1 || day > 7) return null;
+        ArrayList<Store.Course> list = (cachedWeek == week && cachedDays[day - 1] != null)
+                ? cachedDays[day - 1] : S.coursesOn(day, week);
+        for (int i = 0; i < list.size(); i++) {
+            Store.Course co = list.get(i);
+            if (row >= co.from && row <= co.to) return co;
+        }
+        return null;
     }
 
     /** 视口坐标 → 内容坐标，再判断点在哪节课上 */

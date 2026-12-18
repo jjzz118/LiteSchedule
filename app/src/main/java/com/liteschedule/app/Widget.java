@@ -103,8 +103,11 @@ public class Widget {
         ArrayList<Store.Course> list = s.coursesOn(dow, w);
         String overrideRule = s.overrideOn(dow, w);
         Store.Course live = null, next = null, afterLive = null;
+        int activeCount = 0;
         for (int i = 0; i < list.size(); i++) {
             Store.Course c = list.get(i);
+            if (s.isCancelled(c, w)) continue;
+            activeCount++;
             int a = s.startMin(c), b = s.endMin(c);
             boolean isLive = nowMin >= a && nowMin < b;
             boolean isEnded = nowMin >= b;
@@ -125,7 +128,7 @@ public class Widget {
             st.live = true;
             st.accent = indexOf(live.color);
             st.courseName = live.name;
-            st.room = live.room == null ? "" : live.room.trim();
+            st.room = s.effectiveRoom(live, w).trim();
             st.periodText = Store.periodText(live);
             st.startClock = clockAt(s.ps, live.from - 1);
             st.endClock = clockAt(s.pe, live.to - 1);
@@ -137,7 +140,7 @@ public class Widget {
             st.ringSub = rem < 60 ? "分钟" : "剩余";
             st.ringCompact = rem < 60 ? (rem + "m") : (rem / 60 + "h");
             if (afterLive != null) {
-                String ar = afterLive.room == null ? "" : afterLive.room.trim();
+                String ar = s.effectiveRoom(afterLive, w).trim();
                 st.next = "下节  " + clockAt(s.ps, afterLive.from - 1) + " " + afterLive.name
                         + (ar.length() > 0 ? (" · " + ar) : "");
             } else {
@@ -148,7 +151,7 @@ public class Widget {
             st.rush = gap <= 30;
             st.accent = indexOf(next.color);
             st.courseName = next.name;
-            st.room = next.room == null ? "" : next.room.trim();
+            st.room = s.effectiveRoom(next, w).trim();
             st.periodText = Store.periodText(next);
             st.startClock = clockAt(s.ps, next.from - 1);
             st.endClock = clockAt(s.pe, next.to - 1);
@@ -173,23 +176,24 @@ public class Widget {
             Store.Course second = null;
             for (int i = 0; i < list.size(); i++) {
                 Store.Course c = list.get(i);
+                if (s.isCancelled(c, w)) continue;
                 if (c != next && s.startMin(c) >= s.endMin(next)) {
                     second = c;
                     break;
                 }
             }
             if (second != null) {
-                String sr = second.room == null ? "" : second.room.trim();
+                String sr = s.effectiveRoom(second, w).trim();
                 st.next = "随后  " + clockAt(s.ps, second.from - 1) + " " + second.name
                         + (sr.length() > 0 ? (" · " + sr) : "");
             } else {
                 st.next = (st.room.length() > 0 ? (st.room + " · ") : "") + st.periodText + " · 今日最后一节";
             }
-        } else if (!list.isEmpty()) {
+        } else if (activeCount > 0) {
             st.pill = "今天的课已结束";
             st.badge = "已下课";
             st.title = "可以休息了";
-            st.sub = "今天共 " + list.size() + " 节课已全部结束";
+            st.sub = "今天共 " + activeCount + " 节课已全部结束";
             st.next = idleFooter(s, nu, nowMs);
             st.room = "已结束";
             st.courseName = "可以休息了";
@@ -242,7 +246,7 @@ public class Widget {
                 return eb.toString();
             }
         }
-        return nextLine(s, nu);
+        return nextLine(s, nu, nowMs);
     }
 
     /** 正在上/下一节课的副标题：节次 + 时间 + 教室 */
@@ -255,14 +259,24 @@ public class Widget {
 
     /** 今天没课时那一行：下节课是什么时候 */
     static String nextLine(Store s, Store.NextUp nu) {
+        return nextLine(s, nu, 0L);
+    }
+
+    static String nextLine(Store s, Store.NextUp nu, long nowMs) {
         if (nu == null) return "本学期没有更多课了";
         Store.Course c = nu.course;
         String when = nu.offsetDays == 0 ? "今天"
                 : (nu.offsetDays == 1 ? "明天" : Store.DAY_NAME[c.day - 1]);
         int idx = Math.max(0, Math.min(s.ps.length - 1, c.from - 1));
+        String room = c.room == null ? "" : c.room;
+        if (nowMs > 0L) {
+            Calendar cal = Store.startOfDay(new Date(nowMs));
+            cal.add(Calendar.DAY_OF_MONTH, nu.offsetDays);
+            room = s.effectiveRoom(c, s.weekOf(cal.getTime()));
+        }
         StringBuilder b = new StringBuilder();
         b.append("下节课  ").append(when).append(" ").append(s.ps[idx]).append("  ").append(c.name);
-        if (c.room != null && c.room.length() > 0) b.append("  ·  ").append(c.room);
+        if (room != null && room.length() > 0) b.append("  ·  ").append(room);
         return b.toString();
     }
 
@@ -506,6 +520,7 @@ public class Widget {
         ArrayList<Store.Course> list = s.coursesOn(Store.dayIndex(now), w);
         for (int i = 0; i < list.size(); i++) {
             Store.Course c = list.get(i);
+            if (s.isCancelled(c, w)) continue;
             int start = s.startMin(c);
             int[] marks = new int[]{start - 30, start, s.endMin(c)};
             for (int k = 0; k < marks.length; k++) {
@@ -535,6 +550,7 @@ public class Widget {
         Store.Course live = null, next = null;
         for (int i = 0; i < list.size(); i++) {
             Store.Course c = list.get(i);
+            if (s.isCancelled(c, w)) continue;
             int a = s.startMin(c), b = s.endMin(c);
             if (live == null && nowMin >= a && nowMin < b) live = c;
             if (next == null && nowMin < a) next = c;
