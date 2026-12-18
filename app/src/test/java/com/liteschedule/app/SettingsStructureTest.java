@@ -31,7 +31,7 @@ public class SettingsStructureTest {
         String src = readSrc("MainActivity.java");
         assertTrue("Settings builder should exist", src.contains("private View buildSettings()"));
 
-        String[] sections = {"课表与学期", "教务导入与同步", "外观与桌面卡片", "数据与关于"};
+        String[] sections = {"常用工具", "外观与显示", "数据与关于"};
         for (String sec : sections) {
             assertTrue("Missing settings section: " + sec, src.contains("sectionTitle(\"" + sec + "\")"));
         }

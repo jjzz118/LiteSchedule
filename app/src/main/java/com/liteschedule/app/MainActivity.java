@@ -1817,7 +1817,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /* ================= 设置（极简一页式 4 分组） ================= */
+    /* ================= 设置（分层精简：总卡 + 3 分组 + 抽屉收拢低频项） ================= */
 
     private View buildSettings() {
         setHeaderText("‹ 返回", "设置", "零依赖纯原生 · 数据保存在本机", animIn && !firstPaint);
@@ -1833,13 +1833,34 @@ public class MainActivity extends Activity {
         LinearLayout col = Ui.col(this);
         col.setPadding(Ui.dp(16), Ui.dp(6), Ui.dp(16), Ui.dp(48));
 
-        /* ---- 1. 课表与学期 ---- */
-        col.addView(sectionTitle("课表与学期"));
-        LinearLayout cCourse = cardBox();
-        String profSub = S.profileCount() > 1
-                ? (S.activeProfileName + " · 共 " + S.profileCount() + " 份")
-                : S.activeProfileName;
-        cCourse.addView(rowItem("切换课表", profSub, false, new View.OnClickListener() {
+        /* ---- 顶部：当前课表与同步总卡 ---- */
+        LinearLayout cTop = cardBox();
+        cTop.setPadding(Ui.dp(16), Ui.dp(15), Ui.dp(16), Ui.dp(14));
+
+        LinearLayout topHead = Ui.rowFull(this);
+        LinearLayout topInfo = Ui.col(this);
+        TextView tvProf = Ui.tv(this, S.activeProfileName, 16.5f, cText, true);
+        tvProf.setSingleLine(true);
+        tvProf.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        topInfo.addView(tvProf);
+
+        int nowWk = S.weekOf(new Date());
+        String syncHint = S.syncUrl.length() > 0 ? S.lastSyncText() : "未连接教务";
+        String metaStr = (S.inTerm(nowWk) ? ("第 " + nowWk + "/" + S.totalWeeks + " 周") : ("共 " + S.totalWeeks + " 周"))
+                + " · " + S.courses.size() + " 门课 · " + syncHint;
+        TextView tvMeta = Ui.tv(this, metaStr, 12f, cText3, false);
+        tvMeta.setSingleLine(true);
+        tvMeta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams tmlp = Ui.full();
+        tmlp.topMargin = Ui.dp(3);
+        topInfo.addView(tvMeta, tmlp);
+        topHead.addView(topInfo, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        String swLabel = S.profileCount() > 1 ? ("切换课表 (" + S.profileCount() + ")") : "切换课表";
+        TextView btnProf = Ui.tv(this, swLabel, 12f, cAccent, true);
+        btnProf.setBackground(Ui.bg(Theme.accentSoft(), 10));
+        btnProf.setPadding(Ui.dp(11), Ui.dp(6), Ui.dp(11), Ui.dp(6));
+        btnProf.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 Fx.haptic(v);
                 ScheduleDialogs.showProfileManager(MainActivity.this, S, new ScheduleDialogs.OnChanged() {
@@ -1850,42 +1871,61 @@ public class MainActivity extends Activity {
                     }
                 });
             }
-        }));
-        cCourse.addView(sep());
-        cCourse.addView(rowItem("管理课程", S.courses.size() + " 门", false, new View.OnClickListener() {
+        });
+        Fx.press(btnProf);
+        LinearLayout.LayoutParams bplp = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bplp.leftMargin = Ui.dp(10);
+        topHead.addView(btnProf, bplp);
+        cTop.addView(topHead);
+
+        LinearLayout topBtns = Ui.rowFull(this);
+        LinearLayout.LayoutParams tblp = Ui.full();
+        tblp.topMargin = Ui.dp(13);
+
+        final boolean hasSync = S.syncUrl.length() > 0;
+        TextView btnPrimary = Ui.tv(this, hasSync ? "立即更新课表" : "从教务系统导入",
+                13f, Theme.accentOn(), true);
+        btnPrimary.setGravity(Gravity.CENTER);
+        btnPrimary.setBackground(Ui.bg(cAccent, 11));
+        btnPrimary.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));
+        btnPrimary.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                Fx.haptic(v);
+                if (hasSync) syncNow(false);
+                else schoolDialog();
+            }
+        });
+        Fx.press(btnPrimary);
+        topBtns.addView(btnPrimary, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView btnSyncMgr = Ui.tv(this, "教务与同步设置", 13f, cText, true);
+        btnSyncMgr.setGravity(Gravity.CENTER);
+        btnSyncMgr.setBackground(Ui.bg(Theme.fillSoft(), 11));
+        btnSyncMgr.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));
+        btnSyncMgr.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                Fx.haptic(v);
+                showEduSyncSheet();
+            }
+        });
+        Fx.press(btnSyncMgr);
+        LinearLayout.LayoutParams bsmlp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        bsmlp.leftMargin = Ui.dp(9);
+        topBtns.addView(btnSyncMgr, bsmlp);
+        cTop.addView(topBtns, tblp);
+        col.addView(cTop);
+
+        /* ---- 1. 常用工具 ---- */
+        col.addView(sectionTitle("常用工具"));
+        LinearLayout cTools = cardBox();
+        cTools.addView(rowItem("管理课程", S.courses.size() + " 门", false, new View.OnClickListener() {
             public void onClick(View v) {
                 Fx.haptic(v);
                 showCourseManagerSheet();
             }
         }));
-        cCourse.addView(sep());
-        cCourse.addView(rowItem("第 1 周周一", S.termStart, false, new View.OnClickListener() {
-            public void onClick(View v) { Fx.haptic(v); pickTermStart(); }
-        }));
-        cCourse.addView(sep());
-        cCourse.addView(rowItem("学期总周数", S.totalWeeks + " 周", false, new View.OnClickListener() {
-            public void onClick(View v) { Fx.haptic(v); pickTotalWeeks(); }
-        }));
-        cCourse.addView(sep());
-        Store.Plan curPlan = S.planToday();
-        cCourse.addView(rowItem("作息方案",
-                curPlan.nameOr() + " · " + curPlan.count() + " 节",
-                false, new View.OnClickListener() {
-                    public void onClick(View v) { Fx.haptic(v); planListDialog(); }
-                }));
-        cCourse.addView(sep());
-        cCourse.addView(rowItem("调休 / 停课",
-                S.dayOverrides.isEmpty() ? "未设置" : ("已设 " + S.dayOverrides.size() + " 天"),
-                false, new View.OnClickListener() {
-                    public void onClick(View v) {
-                        Fx.haptic(v);
-                        ScheduleDialogs.showDayOverrideManager(MainActivity.this, S, new ScheduleDialogs.OnChanged() {
-                            public void refresh() { showTab(tab); }
-                        });
-                    }
-                }));
-        cCourse.addView(sep());
-        cCourse.addView(rowItem("课前提醒", ScheduleDialogs.reminderLabel(S.reminderMinutes), false,
+        cTools.addView(sep());
+        cTools.addView(rowItem("课前提醒", ScheduleDialogs.reminderLabel(S.reminderMinutes), false,
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         Fx.haptic(v);
@@ -1894,9 +1934,9 @@ public class MainActivity extends Activity {
                         });
                     }
                 }));
-        cCourse.addView(sep());
+        cTools.addView(sep());
         int upExamCnt = S.upcomingExams(System.currentTimeMillis()).size();
-        cCourse.addView(rowItem("考试倒计时",
+        cTools.addView(rowItem("考试倒计时",
                 upExamCnt > 0 ? ("近期 " + upExamCnt + " 场") : "考完自动归档",
                 false, new View.OnClickListener() {
                     public void onClick(View v) {
@@ -1906,10 +1946,21 @@ public class MainActivity extends Activity {
                         });
                     }
                 }));
-        cCourse.addView(sep());
+        cTools.addView(sep());
+        cTools.addView(rowItem("调休 / 停课",
+                S.dayOverrides.isEmpty() ? "未设置" : ("已设 " + S.dayOverrides.size() + " 天"),
+                false, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        Fx.haptic(v);
+                        ScheduleDialogs.showDayOverrideManager(MainActivity.this, S, new ScheduleDialogs.OnChanged() {
+                            public void refresh() { showTab(tab); }
+                        });
+                    }
+                }));
+        cTools.addView(sep());
         String cmpVal = compareProfile != null ? ("对比中 · " + compareProfile.name)
                 : (S.profileCount() > 1 ? "寻找两人空档" : "需 2 份课表");
-        cCourse.addView(rowItem("双人共同空闲", cmpVal, false, new View.OnClickListener() {
+        cTools.addView(rowItem("双人共同空闲", cmpVal, false, new View.OnClickListener() {
             public void onClick(View v) {
                 Fx.haptic(v);
                 ScheduleDialogs.showCommonFreeCompare(MainActivity.this, S, viewWeek, compareProfile,
@@ -1930,129 +1981,53 @@ public class MainActivity extends Activity {
                         });
             }
         }));
-        col.addView(cCourse);
+        col.addView(cTools);
 
-        /* ---- 2. 教务导入与同步 ---- */
-        col.addView(sectionTitle("教务导入与同步"));
-        LinearLayout cSync = cardBox();
-        cSync.addView(rowItem("从教务系统导入",
-                S.importUrl.length() > 0 ? "已连接 · 可换学期" : "登录一次自动抓课表",
-                true, new View.OnClickListener() {
-                    public void onClick(View v) { Fx.haptic(v); schoolDialog(); }
-                }));
-        cSync.addView(sep());
-        cSync.addView(rowItem("立即更新课表",
-                S.syncUrl.length() > 0 ? S.lastSyncText() : "未配置接口",
-                S.syncUrl.length() > 0, new View.OnClickListener() {
-                    public void onClick(View v) { Fx.haptic(v); syncNow(false); }
-                }));
-        cSync.addView(sep());
-        final TextView[] autoVal = new TextView[1];
-        cSync.addView(rowItem("每次打开自动更新",
-                S.autoSync ? "已开启" : "已关闭", false, new View.OnClickListener() {
-                    public void onClick(View v) {
-                        Fx.haptic(v);
-                        S.autoSync = !S.autoSync;
-                        S.save();
-                        Fx.swapText(autoVal[0], rowVal(S.autoSync ? "已开启" : "已关闭", false, true));
-                        if (S.autoSync) {
-                            lastOpenSync = 0L;
-                            autoSyncOnOpen();
-                        }
-                    }
-                }, autoVal));
-        cSync.addView(sep());
-        String accTip = (S.autoLogin && S.account.length() > 0 && SecureStore.get(this, "edu_pwd").length() > 0)
-                ? ("已开启 · " + maskAccount(S.account))
-                : "未开启";
-        cSync.addView(rowItem("学号 + 密码（自动重登）", accTip, false, new View.OnClickListener() {
-            public void onClick(View v) { Fx.haptic(v); autoLoginDialog(); }
-        }));
-        cSync.addView(sep());
-        cSync.addView(rowItem("手动数据接口",
-                S.syncUrl.length() > 0 ? hostOf(S.syncUrl) : "支持 cURL / JSON",
-                false, new View.OnClickListener() {
-                    public void onClick(View v) { Fx.haptic(v); syncDialog(); }
-                }));
-        col.addView(cSync);
-
-        /* ---- 3. 外观与桌面卡片 ---- */
-        col.addView(sectionTitle("外观与桌面卡片"));
+        /* ---- 2. 外观与显示 ---- */
+        col.addView(sectionTitle("外观与显示"));
         LinearLayout cLook = cardBox();
-        cLook.addView(choiceRow("深浅色", new String[]{"跟随系统", "浅色", "深色"},
-                new int[]{Theme.MODE_SYSTEM, Theme.MODE_LIGHT, Theme.MODE_DARK},
-                Theme.mode(), new Pick() {
-                    public void on(int v) { applyThemeMode(v); }
-                }));
+        cLook.addView(themeSegmentRow());
         cLook.addView(sep());
         cLook.addView(accentRow());
         cLook.addView(sep());
-        cLook.addView(choiceRow("课表字号", new String[]{"紧凑", "标准", "大号"},
-                new int[]{0, 1, 2}, currentFontTier(), new Pick() {
-                    public void on(int v) { applyScheduleFontTier(v); }
-                }));
-        cLook.addView(sep());
-        final TextView[] ghostVal = new TextView[1];
-        cLook.addView(rowItem("显示非本周课程",
-                S.showGhostCourses ? "已开启 · 浅灰" : "已关闭", false,
-                new View.OnClickListener() {
+        Store.Plan curPlan = S.planToday();
+        cLook.addView(rowItem("学期与作息",
+                S.termStart + " · " + S.totalWeeks + " 周 · " + curPlan.count() + " 节",
+                false, new View.OnClickListener() {
                     public void onClick(View v) {
                         Fx.haptic(v);
-                        S.showGhostCourses = !S.showGhostCourses;
-                        S.save();
-                        Fx.swapText(ghostVal[0], rowVal(
-                                S.showGhostCourses ? "已开启 · 浅灰" : "已关闭", false, true));
-                    }
-                }, ghostVal));
-        cLook.addView(sep());
-        cLook.addView(choiceRow("桌面卡片样式", Widget.STYLE_NAMES,
-                new int[]{Widget.STYLE_TIMELINE, Widget.STYLE_RING, Widget.STYLE_GLASS, Widget.STYLE_TICKET},
-                Widget.clampStyle(S.widgetStyle), new Pick() {
-                    public void on(int v) {
-                        S.widgetStyle = Widget.clampStyle(v);
-                        S.save();
-                        toast("已切换桌面卡片样式：" + Widget.STYLE_NAMES[S.widgetStyle]);
+                        showTermAndPlanSheet();
                     }
                 }));
         cLook.addView(sep());
-        cLook.addView(choiceRow("桌面卡片风格", new String[]{"紧凑", "标准", "舒展"},
-                new int[]{0, 1, 2}, currentWidgetPreset(), new Pick() {
-                    public void on(int v) { applyWidgetPreset(v); }
-                }));
-        cLook.addView(sep());
-        cLook.addView(rowItem("添加到桌面", "一键钉出今日卡片", true,
-                new View.OnClickListener() {
-                    public void onClick(View v) { Fx.haptic(v); pinWidget(); }
-                }));
+        String[] fontTiers = {"紧凑字号", "标准字号", "大号字号"};
+        String dispSummary = fontTiers[currentFontTier()] + " · "
+                + Widget.STYLE_NAMES[Widget.clampStyle(S.widgetStyle)];
+        cLook.addView(rowItem("周课表与桌面卡片", dispSummary, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                Fx.haptic(v);
+                showDisplayAndWidgetSheet();
+            }
+        }));
         col.addView(cLook);
         col.addView(noteText("周课表支持双指捏合缩放与双击复位，无需手动调格子大小。"));
 
-        /* ---- 4. 数据与关于 ---- */
+        /* ---- 3. 数据与关于 ---- */
         col.addView(sectionTitle("数据与关于"));
         LinearLayout cData = cardBox();
-        cData.addView(rowItem("导出 / 导入数据", "JSON 备份与换机恢复", false, new View.OnClickListener() {
-            public void onClick(View v) { Fx.haptic(v); dataDialog(); }
+        cData.addView(rowItem("备份与日历导出", "JSON · .ics 系统日历", false, new View.OnClickListener() {
+            public void onClick(View v) {
+                Fx.haptic(v);
+                showBackupExportSheet();
+            }
         }));
         cData.addView(sep());
-        cData.addView(rowItem("导出为系统日历（.ics）", "同步手机日历或手表", false, new View.OnClickListener() {
-            public void onClick(View v) { Fx.haptic(v); ScheduleDialogs.exportIcs(MainActivity.this, S); }
-        }));
-        cData.addView(sep());
-        final TextView[] secVal = new TextView[1];
-        cData.addView(rowItem("防截屏 / 隐藏最近任务预览",
-                S.secureScreen ? "已开启" : "已关闭", false,
-                new View.OnClickListener() {
-                    public void onClick(View v) {
-                        Fx.haptic(v);
-                        S.secureScreen = !S.secureScreen;
-                        S.save();
-                        applySecureScreen();
-                        Fx.swapText(secVal[0], rowVal(S.secureScreen ? "已开启" : "已关闭", false, true));
-                    }
-                }, secVal));
-        cData.addView(sep());
-        cData.addView(rowItem("隐私与已保存凭据", secretHint(), false, new View.OnClickListener() {
-            public void onClick(View v) { Fx.haptic(v); showPrivacySheet(); }
+        String privVal = S.secureScreen ? "防截屏已开 · 凭据管理" : secretHint();
+        cData.addView(rowItem("隐私与安全", privVal, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                Fx.haptic(v);
+                showPrivacySheet();
+            }
         }));
         cData.addView(sep());
         final View upRow = rowItem("检查新版本",
@@ -2069,25 +2044,33 @@ public class MainActivity extends Activity {
         });
         cData.addView(upRow);
         cData.addView(sep());
-        final TextView[] chkVal = new TextView[1];
-        cData.addView(rowItem("每次打开自动检查更新",
-                S.autoUpdateCheck ? "已开启" : "已关闭", false,
-                new View.OnClickListener() {
-                    public void onClick(View v) {
-                        Fx.haptic(v);
-                        S.autoUpdateCheck = !S.autoUpdateCheck;
-                        S.save();
-                        if (S.autoUpdateCheck) lastUpdateCheck = 0L;
-                        Fx.swapText(chkVal[0], rowVal(S.autoUpdateCheck ? "已开启" : "已关闭", false, true));
-                        if (S.autoUpdateCheck) autoCheckUpdate();
-                    }
-                }, chkVal));
-        cData.addView(sep());
-        cData.addView(rowItem("清除全部本地数据", "重置课表、作息与凭据", true,
-                new View.OnClickListener() {
-                    public void onClick(View v) { Fx.haptic(v); confirmWipe(); }
-                }));
+        cData.addView(toggleRow("每次打开自动检查更新", S.autoUpdateCheck, new Runnable() {
+            public void run() {
+                S.autoUpdateCheck = !S.autoUpdateCheck;
+                S.save();
+                if (S.autoUpdateCheck) {
+                    lastUpdateCheck = 0L;
+                    autoCheckUpdate();
+                }
+            }
+        }));
         col.addView(cData);
+
+        /* ---- 独立危险操作区（与常规设置隔离，红字警示） ---- */
+        LinearLayout cDangerBox = cardBox();
+        LinearLayout.LayoutParams dLp = Ui.full();
+        dLp.topMargin = Ui.dp(16);
+        LinearLayout wipeRow = Ui.rowFull(this);
+        wipeRow.setPadding(Ui.dp(16), Ui.dp(14), Ui.dp(16), Ui.dp(14));
+        wipeRow.addView(Ui.tv(this, "清除全部本地数据", 14f, cDanger, true),
+                Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        wipeRow.addView(Ui.tv(this, "重置课表与凭据", 12.5f, cText3, false));
+        wipeRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { Fx.haptic(v); confirmWipe(); }
+        });
+        Fx.press(wipeRow);
+        cDangerBox.addView(wipeRow);
+        col.addView(cDangerBox, dLp);
 
         TextView foot = Ui.tv(this, "轻课表 v" + Updater.currentName(this) + " · 长按「检查新版本」可改更新源",
                 11f, Theme.c("#B0B6BE", "#6E747C"), false);
@@ -2099,6 +2082,236 @@ public class MainActivity extends Activity {
 
         sv.addView(col);
         return sv;
+    }
+
+    /** 深浅色三段式直选胶囊（跟随系统 / 浅色 / 深色） */
+    private View themeSegmentRow() {
+        LinearLayout r = Ui.rowFull(this);
+        r.setPadding(Ui.dp(16), Ui.dp(11), Ui.dp(12), Ui.dp(11));
+        r.addView(Ui.tv(this, "深浅色", 14f, Theme.c("#3A4048", "#DDE1E7"), true),
+                Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout seg = Ui.row(this);
+        seg.setBackground(Ui.bg(Theme.fillSoft(), 11));
+        seg.setPadding(Ui.dp(3), Ui.dp(3), Ui.dp(3), Ui.dp(3));
+        String[] labels = {"跟随系统", "浅色", "深色"};
+        int[] modes = {Theme.MODE_SYSTEM, Theme.MODE_LIGHT, Theme.MODE_DARK};
+        for (int i = 0; i < labels.length; i++) {
+            final int m = modes[i];
+            boolean on = (Theme.mode() == m);
+            TextView pill = Ui.tv(this, labels[i], 12f, on ? Theme.accentOn() : cText2, on);
+            pill.setGravity(Gravity.CENTER);
+            pill.setPadding(Ui.dp(10), Ui.dp(6), Ui.dp(10), Ui.dp(6));
+            if (on) pill.setBackground(Ui.bg(cAccent, 8));
+            pill.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    Fx.haptic(v);
+                    applyThemeMode(m);
+                }
+            });
+            Fx.press(pill);
+            seg.addView(pill);
+        }
+        r.addView(seg);
+        return r;
+    }
+
+    /** 带明确「已开 / 已关」状态胶囊的开关行 */
+    private View toggleRow(String label, final boolean initialOn, final Runnable onToggle) {
+        LinearLayout r = Ui.rowFull(this);
+        r.setPadding(Ui.dp(16), Ui.dp(13), Ui.dp(16), Ui.dp(13));
+        r.addView(Ui.tv(this, label, 14f, Theme.c("#3A4048", "#DDE1E7"), true),
+                Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final boolean[] state = new boolean[]{initialOn};
+        final TextView badge = Ui.tv(this, initialOn ? "已开" : "已关", 11.5f,
+                initialOn ? cAccent : cText3, true);
+        badge.setBackground(Ui.bg(initialOn ? Theme.accentSoft() : Theme.fillSoft(), 8));
+        badge.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(10), Ui.dp(4));
+        r.addView(badge);
+        r.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                Fx.haptic(v);
+                state[0] = !state[0];
+                if (onToggle != null) onToggle.run();
+                boolean on = state[0];
+                badge.setText(on ? "已开" : "已关");
+                badge.setTextColor(on ? cAccent : cText3);
+                badge.setBackground(Ui.bg(on ? Theme.accentSoft() : Theme.fillSoft(), 8));
+                Fx.pop(badge);
+            }
+        });
+        Fx.press(r);
+        return r;
+    }
+
+    /** 教务导入与同步设置抽屉 */
+    private void showEduSyncSheet() {
+        final BottomSheet bs = BottomSheet.create(this, "教务导入与同步",
+                S.syncUrl.length() > 0 ? ("当前接口：" + hostOf(S.syncUrl) + " · " + S.lastSyncText())
+                        : "登录一次学校教务即可自动抓取课表",
+                true, true);
+
+        bs.body.addView(BottomSheet.optionRow(this, "从教务系统导入",
+                S.importUrl.length() > 0 ? "已连接 · 可切换学期重新抓取" : "登录一次自动抓课表",
+                false, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        bs.dismiss();
+                        schoolDialog();
+                    }
+                }));
+        bs.body.addView(BottomSheet.optionRow(this, "立即更新课表",
+                S.syncUrl.length() > 0 ? S.lastSyncText() : "未配置接口",
+                false, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        bs.dismiss();
+                        syncNow(false);
+                    }
+                }));
+        bs.body.addView(BottomSheet.optionRow(this, "每次打开自动更新",
+                S.autoSync ? "已开启 · 回到前台自动静默拉取" : "已关闭 · 仅手动更新",
+                S.autoSync, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        S.autoSync = !S.autoSync;
+                        S.save();
+                        bs.dismiss();
+                        if (S.autoSync) {
+                            lastOpenSync = 0L;
+                            autoSyncOnOpen();
+                        }
+                        toast(S.autoSync ? "已开启每次打开自动更新" : "已关闭自动更新");
+                        showTab(tab);
+                    }
+                }));
+        String accTip = (S.autoLogin && S.account.length() > 0 && SecureStore.get(this, "edu_pwd").length() > 0)
+                ? ("已开启 · " + maskAccount(S.account))
+                : "未开启 · 会话过期时自动重登";
+        bs.body.addView(BottomSheet.optionRow(this, "学号 + 密码（自动重登）",
+                accTip, S.autoLogin, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        bs.dismiss();
+                        autoLoginDialog();
+                    }
+                }));
+        bs.body.addView(BottomSheet.optionRow(this, "手动数据接口",
+                S.syncUrl.length() > 0 ? hostOf(S.syncUrl) : "支持粘贴 cURL / 静态 JSON",
+                false, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        bs.dismiss();
+                        syncDialog();
+                    }
+                }));
+        bs.addButton(this, "关闭", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        bs.show();
+    }
+
+    /** 学期日期、总周数与作息方案抽屉 */
+    private void showTermAndPlanSheet() {
+        Store.Plan curPlan = S.planToday();
+        final BottomSheet bs = BottomSheet.create(this, "学期与作息",
+                "开学一次设好，整个学期自动算周次与上下课时间", false, true);
+        bs.body.addView(BottomSheet.optionRow(this, "第 1 周周一", S.termStart, false,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        bs.dismiss();
+                        pickTermStart();
+                    }
+                }));
+        bs.body.addView(BottomSheet.optionRow(this, "学期总周数", S.totalWeeks + " 周", false,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        bs.dismiss();
+                        pickTotalWeeks();
+                    }
+                }));
+        bs.body.addView(BottomSheet.optionRow(this, "作息方案",
+                curPlan.nameOr() + " · " + curPlan.count() + " 节", false,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        bs.dismiss();
+                        planListDialog();
+                    }
+                }));
+        bs.addButton(this, "关闭", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        bs.show();
+    }
+
+    /** 周课表显示与桌面卡片设置抽屉 */
+    private void showDisplayAndWidgetSheet() {
+        final BottomSheet bs = BottomSheet.create(this, "周课表与桌面卡片",
+                "调整课表字号、非本周课程显示与 4 套原创桌面小组件", true, true);
+
+        LinearLayout inner = cardBox();
+        inner.setBackground(Ui.bg(Theme.fillSoft(), 14));
+        inner.setElevation(0f);
+        inner.addView(choiceRow("课表字号", new String[]{"紧凑", "标准", "大号"},
+                new int[]{0, 1, 2}, currentFontTier(), new Pick() {
+                    public void on(int v) { applyScheduleFontTier(v); }
+                }));
+        inner.addView(sep());
+        inner.addView(toggleRow("显示非本周课程", S.showGhostCourses, new Runnable() {
+            public void run() {
+                S.showGhostCourses = !S.showGhostCourses;
+                S.save();
+            }
+        }));
+        inner.addView(sep());
+        inner.addView(choiceRow("桌面卡片样式", Widget.STYLE_NAMES,
+                new int[]{Widget.STYLE_TIMELINE, Widget.STYLE_RING, Widget.STYLE_GLASS, Widget.STYLE_TICKET},
+                Widget.clampStyle(S.widgetStyle), new Pick() {
+                    public void on(int v) {
+                        S.widgetStyle = Widget.clampStyle(v);
+                        S.save();
+                        toast("已切换桌面卡片样式：" + Widget.STYLE_NAMES[S.widgetStyle]);
+                    }
+                }));
+        inner.addView(sep());
+        inner.addView(choiceRow("桌面卡片风格", new String[]{"紧凑", "标准", "舒展"},
+                new int[]{0, 1, 2}, currentWidgetPreset(), new Pick() {
+                    public void on(int v) { applyWidgetPreset(v); }
+                }));
+        bs.body.addView(inner);
+
+        bs.addButton(this, "完成", false, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                bs.dismiss();
+                showTab(tab);
+            }
+        });
+        bs.addButton(this, "添加到桌面", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                bs.dismiss();
+                pinWidget();
+            }
+        });
+        bs.show();
+    }
+
+    /** 数据备份与系统日历导出抽屉 */
+    private void showBackupExportSheet() {
+        final BottomSheet bs = BottomSheet.create(this, "备份与日历导出",
+                "本地 JSON 换机恢复，或导出标准 .ics 同步系统日历/手表", false, true);
+        bs.body.addView(BottomSheet.optionRow(this, "导出 / 导入数据",
+                "JSON 完整备份与换机恢复", false, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        bs.dismiss();
+                        dataDialog();
+                    }
+                }));
+        bs.body.addView(BottomSheet.optionRow(this, "导出为系统日历（.ics）",
+                "同步到手机系统日历、手表或电脑日历", false, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        bs.dismiss();
+                        ScheduleDialogs.exportIcs(MainActivity.this, S);
+                    }
+                }));
+        bs.addButton(this, "关闭", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        bs.show();
     }
 
     private int currentFontTier() {
@@ -2227,10 +2440,22 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 隐私与凭据管理底部抽屉 */
+    /** 隐私与安全管理底部抽屉（收拢防截屏、隐私说明与凭据清理） */
     private void showPrivacySheet() {
         final BottomSheet bs = BottomSheet.create(this, "隐私与已保存凭据",
                 "密码、学号与会话 Cookie 均由系统 Keystore 加密存储", false, true);
+        bs.body.addView(BottomSheet.optionRow(this, "防截屏 / 隐藏最近任务预览",
+                S.secureScreen ? "已开启 · 禁止应用内截屏录屏" : "已关闭 · 仅切到后台时遮挡预览",
+                S.secureScreen, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        S.secureScreen = !S.secureScreen;
+                        S.save();
+                        applySecureScreen();
+                        bs.dismiss();
+                        toast(S.secureScreen ? "已开启防截屏保护" : "已关闭应用内防截屏");
+                        showTab(tab);
+                    }
+                }));
         bs.body.addView(BottomSheet.optionRow(this, "查看完整隐私说明",
                 "数据存在哪、何时联网、如何脱敏与加密", false, new View.OnClickListener() {
                     public void onClick(View v) {
