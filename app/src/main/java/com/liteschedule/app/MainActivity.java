@@ -853,7 +853,10 @@ public class MainActivity extends Activity {
 
         ScrollView sv = new ScrollView(this);
         sv.setClipToPadding(false);
+        sv.setClipChildren(false);
         LinearLayout col = Ui.col(this);
+        col.setClipToPadding(false);
+        col.setClipChildren(false);
         col.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(96));
 
         /* --- 7 天快捷日期条（独立高亮滑块丝滑滑动 + 下方内容平滑横滑） --- */
@@ -862,15 +865,17 @@ public class MainActivity extends Activity {
         final TextView[] dayTvNum = new TextView[7];
         final View[] dayDots = new View[7];
         final FrameLayout todayHost = new FrameLayout(this);
+        todayHost.setClipChildren(false);
+        todayHost.setClipToPadding(false);
 
         FrameLayout stripCard = new FrameLayout(this);
         stripCard.setBackground(Ui.bg(cCard, 18, 1, Theme.c("#0D000000", "#1CFFFFFF")));
         stripCard.setElevation(Ui.dp(1));
         stripCard.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
 
+        // 注意：stripPill 不设 elevation，保持与 stripBar 同层（Z=0），确保文字稳稳绘制在滑块上方
         final View stripPill = new View(this);
         stripPill.setBackground(Ui.bg(cAccent, 13));
-        stripPill.setElevation(Ui.dp(1.5f));
         stripCard.addView(stripPill, new FrameLayout.LayoutParams(
                 Ui.dp(42), ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -915,11 +920,11 @@ public class MainActivity extends Activity {
                     curDowRef[0] = dayNum;
                     todayPickDow = (dayNum == realDow) ? 0 : dayNum;
                     styleDayStrip(dayCells, dayTvDay, dayTvNum, dayDots, realDow, dayNum);
-                    if (stripBar.getWidth() > 0) {
-                        float slotW = stripBar.getWidth() / 7f;
+                    LinearLayout targetCell = dayCells[dayNum - 1];
+                    if (targetCell != null && targetCell.getWidth() > 0) {
                         stripPill.animate().cancel();
                         stripPill.animate()
-                                .translationX((dayNum - 1) * slotW)
+                                .translationX(targetCell.getLeft())
                                 .setDuration(210L)
                                 .setInterpolator(Fx.EASE)
                                 .withLayer()
@@ -945,17 +950,17 @@ public class MainActivity extends Activity {
             @Override
             public void onLayoutChange(View v, int l, int t, int r, int b,
                                        int ol, int ot, int or, int ob) {
-                int wPx = r - l;
+                LinearLayout activeCell = dayCells[curDowRef[0] - 1];
                 int hPx = b - t;
-                if (wPx > 0 && hPx > 0) {
-                    int slotW = wPx / 7;
+                if (activeCell != null && activeCell.getWidth() > 0 && hPx > 0) {
+                    int wCell = activeCell.getWidth();
                     ViewGroup.LayoutParams lp = stripPill.getLayoutParams();
-                    if (lp.width != slotW || lp.height != hPx) {
-                        lp.width = slotW;
+                    if (lp.width != wCell || lp.height != hPx) {
+                        lp.width = wCell;
                         lp.height = hPx;
                         stripPill.setLayoutParams(lp);
                     }
-                    stripPill.setTranslationX((curDowRef[0] - 1) * (wPx / 7f));
+                    stripPill.setTranslationX(activeCell.getLeft());
                 }
             }
         });
@@ -1033,6 +1038,8 @@ public class MainActivity extends Activity {
                                    int nowMin, boolean animateItems, final Runnable backToToday) {
         final boolean isRealToday = (showDow == realDow);
         LinearLayout col = Ui.colFull(this);
+        col.setClipChildren(false);
+        col.setClipToPadding(false);
 
         final ArrayList<Store.Course> list = S.inTerm(w) ? S.coursesOn(showDow, w) : new ArrayList<Store.Course>();
         String overrideRule = S.inTerm(w) ? S.overrideOn(showDow, w) : null;

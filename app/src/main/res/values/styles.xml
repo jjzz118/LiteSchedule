@@ -43,4 +43,37 @@
         <item name="android:textColorSecondary">#9AA0A8</item>
         <item name="android:colorBackground">#0E1013</item>
     </style>
+
+    <!-- 全屏沉浸式底部抽屉主题（windowIsFloating=false 消除左右浮窗留白与顶部状态栏白条割裂） -->
+    <style name="BottomSheetDialogLight" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:colorAccent">#3B6FE0</item>
+        <item name="android:textColorPrimary">#14161A</item>
+        <item name="android:textColorSecondary">#6B7280</item>
+    </style>
+
+    <style name="BottomSheetDialogDark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:colorAccent">#6E9BFF</item>
+        <item name="android:textColorPrimary">#E6E9EE</item>
+        <item name="android:textColorSecondary">#9AA0A8</item>
+    </style>
 </resources>

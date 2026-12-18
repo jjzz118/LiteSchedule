@@ -61,8 +61,12 @@ public class SettingsStructureTest {
         String bsSrc = readSrc("BottomSheet.java");
         assertTrue("BottomSheet should include scrim linkage and animated SwitchPill",
                 bsSrc.contains("scrim") && bsSrc.contains("class SwitchPill"));
+        assertTrue("BottomSheet must use non-floating edge-to-edge dialog theme",
+                bsSrc.contains("BottomSheetDialogDark") && bsSrc.contains("BottomSheetDialogLight"));
         assertTrue("MainActivity should include sliding day pill and cross-fade theme transition",
                 src.contains("stripPill") && src.contains("rebuildShellCrossFade"));
+        assertTrue("stripPill must stay at Z=0 so it never covers date text",
+                !src.contains("stripPill.setElevation"));
 
         Path resDrawable = resolveMainDir().resolve("res/drawable");
         assertTrue("Missing settings gear icon ic_settings.xml",
