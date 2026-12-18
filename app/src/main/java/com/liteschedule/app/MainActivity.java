@@ -28,8 +28,6 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
-import android.view.MotionEvent;
-import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -66,12 +64,24 @@ public class MainActivity extends Activity {
     private FrameLayout webHost;
     private AutoLogin autoLogin;
     private boolean autoLogging = false;
-    /** 当前页副标题/同步状态行（今日页生效，其余页为 null） */
-    private TextView hSub;
+    private TextView hWeek, hDate, hSub;
+    private final ImageView[] navIcon = new ImageView[2];
+    private final TextView[] navLabel = new TextView[2];
+    /** 悬浮底栏容器与物理滑行胶囊背景（仅今日 / 周课表 2 个主 Tab） */
+    private View dockWrapView;
+    private View dockPill;
+    private LinearLayout dockRow;
     /** 这一轮 showTab 要不要放入场动画（只有真的换页才放） */
     private boolean animIn = false;
     /** 冷启动后的第一屏也要放：否则进来就是「已经摆好」的静态页，看着像刚刷新 */
     private boolean firstPaint = true;
+    /** 翻周方向：-1 上一周 / +1 下一周 / 0 不滑（跳周、定时重绘都不滑） */
+    private int weekSlideDir = 0;
+    /** 这一轮翻周要换网格：方向和上一张网格（showTab 开头会先把它从旧页里摘出来） */
+    private int gridSwapDir = 0;
+    private View gridOld = null;
+    /** 周课表当前那张网格，翻周时拿它当「旧内容」 */
+    private View lastGrid = null;
     /** 每换一屏 +1：滑动结束回调靠它判断「自己这一轮是否已经被更新的换页顶掉」 */
     private int pageSerial = 0;
     /** 「正在上课」红点与外圈波纹动画 */
@@ -82,15 +92,21 @@ public class MainActivity extends Activity {
     private int tab = 0;
     /** 进入设置页之前停留的主 Tab（0 = 今日，1 = 周课表） */
     private int lastMainTab = 0;
-    /** 当前显示中的单画布周课表视图（翻周与选周直接调用 animateToWeek，零页面重建） */
-    private WeekView activeWeekView = null;
+    /** 周课表原地双缓冲翻周器（避免每次翻周重建整页造成卡顿） */
+    private interface WeekSwitcher {
+        void go(int targetWeek);
+    }
+    private WeekSwitcher weekSwitcher = null;
     /** 周课表双人共同空闲高亮的目标课表（null = 未开启） */
     private Store.ScheduleProfile compareProfile = null;
     /** 设置页上一次的滚动位置：切主题/改档位重建时还原，不跳回顶部 */
     private int settingsScrollY = 0;
-    /** 顶部状态栏 & 底部手势导航栏安全区高度（px） */
-    private int statusTopInset = 0;
-    private int navBottomInset = 0;
+    /** 头部的「＋」只在看课表时有意义，设置页要藏起来 */
+    private TextView btnPlus;
+    /** 头部的「分享」图标按钮，只在周课表页出现 */
+    private View btnShare;
+    /** 头部右上角设置齿轮入口（替代旧底栏第 3 个设置 Tab） */
+    private View btnSettings;
     /** 今日页「现在该显示什么」的指纹：周 / 日 / 分钟变了才重绘，不变就不动 */
     private String todayKey = "";
     private final Handler tick = new Handler(Looper.getMainLooper());
@@ -236,30 +252,7 @@ public class MainActivity extends Activity {
         setContentView(buildShell());
         showTab(2);
         applySecureScreen();
-        if (idx == Theme.ACCENT_DYNAMIC && !Theme.supportsDynamicColor()) {
-            toast("壁纸取色需 Android 12+，当前沿用克莱因蓝");
-        } else {
-            toast("已切换主题色：" + Theme.ACCENT_NAMES[Theme.accentIndex()]);
-        }
-    }
-
-    /** 设置页里开关「夜间自动护眼深色」（21:00–07:00，仅跟随系统模式生效） */
-    private void applyAutoNight(boolean enabled) {
-        View cur = body == null ? null : body.getChildAt(0);
-        if (cur instanceof ScrollView) settingsScrollY = ((ScrollView) cur).getScrollY();
-        boolean wasDark = Theme.dark();
-        Theme.setAutoNight(this, enabled);
-        if (Theme.dark() != wasDark) {
-            reloadColors();
-            applyWindowTheme();
-            setContentView(buildShell());
-            showTab(2);
-            applySecureScreen();
-            WidgetProvider.refresh(this);
-        } else {
-            showTab(2);
-        }
-        toast(enabled ? "已开启夜间自动深色（21:00–07:00，跟随系统时生效）" : "已关闭夜间自动深色");
+        toast("已切换主题色：" + Theme.ACCENT_NAMES[Theme.accentIndex()]);
     }
 
     /** 设置页里切主题：存下来 → 换肤 → 整壳重建 → 停在同一子页 */
@@ -381,71 +374,185 @@ public class MainActivity extends Activity {
         FrameLayout outer = new FrameLayout(this);
         outer.setBackgroundColor(cBg);
 
+        LinearLayout root = Ui.col(this);
+        root.setBackgroundColor(cBg);
+
+        final LinearLayout hd = Ui.row(this);
+        hd.setPadding(Ui.dp(18), Ui.dp(14), Ui.dp(14), Ui.dp(10));
+
+        LinearLayout hl = Ui.col(this);
+        // 头部三行一律锁死高度 + 单行省略，点进子页整页不会挪。
+        hWeek = Ui.tv(this, "", 11.5f, cAccent, true);
+        hDate = Ui.tv(this, "", 22f, cText, true);
+        hSub = Ui.tv(this, "", 12f, cText3, false);
+        for (TextView t : new TextView[]{hWeek, hDate, hSub}) {
+            t.setSingleLine(true);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            t.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        }
+        hl.addView(hWeek, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(17)));
+        hl.addView(spacer(4));
+        hl.addView(hDate, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(29)));
+        hl.addView(spacer(2));
+        hl.addView(hSub, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(17)));
+        hd.addView(hl, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView plus = Ui.tv(this, "+", 22f, cText, false);
+        plus.setGravity(Gravity.CENTER);
+        plus.setBackground(Ui.bg(cCard, 12, 1, cLine));
+        plus.setElevation(Ui.dp(1));
+        plus.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { editCourse(null); }
+        });
+        Fx.press(plus);
+        hd.addView(plus, Ui.lp(Ui.dp(38), Ui.dp(38)));
+        btnPlus = plus;
+
+        ImageView share = new ImageView(this);
+        share.setImageResource(R.drawable.ic_share);
+        share.setColorFilter(cText);
+        share.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));
+        share.setBackground(Ui.bg(cCard, 12, 1, cLine));
+        share.setElevation(Ui.dp(1));
+        share.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { shareWeek(); }
+        });
+        Fx.press(share);
+        LinearLayout.LayoutParams shlp = Ui.lp(Ui.dp(38), Ui.dp(38));
+        shlp.leftMargin = Ui.dp(8);
+        hd.addView(share, shlp);
+        btnShare = share;
+
+        ImageView gear = new ImageView(this);
+        gear.setImageResource(R.drawable.ic_settings);
+        gear.setColorFilter(cText);
+        gear.setPadding(Ui.dp(9), Ui.dp(9), Ui.dp(9), Ui.dp(9));
+        gear.setBackground(Ui.bg(cCard, 12, 1, cLine));
+        gear.setElevation(Ui.dp(1));
+        gear.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                Fx.haptic(v);
+                if (tab == 0 || tab == 1) lastMainTab = tab;
+                showTab(2);
+            }
+        });
+        Fx.press(gear);
+        LinearLayout.LayoutParams glpBtn = Ui.lp(Ui.dp(38), Ui.dp(38));
+        glpBtn.leftMargin = Ui.dp(8);
+        hd.addView(gear, glpBtn);
+        btnSettings = gear;
+
+        root.addView(hd, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         body = new FrameLayout(this);
-        body.setClipChildren(false);
-        body.setClipToPadding(false);
-        body.setPadding(0, statusTopInset, 0, navBottomInset);
-        outer.addView(body, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(body, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // 自动登录用的隐形 WebView 容器
         webHost = new FrameLayout(this);
         webHost.setAlpha(0f);
         webHost.setVisibility(View.INVISIBLE);
-        outer.addView(webHost, new FrameLayout.LayoutParams(Ui.dp(1), Ui.dp(1)));
+        root.addView(webHost, Ui.lp(Ui.dp(1), Ui.dp(1)));
 
-        // 纯净空间画布 Edge-to-Edge 安全区适配：每个平面自带极简顶栏，双指缩放时整屏联动
+        outer.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 2-Tab 极简悬浮胶囊底栏（今日 | 周课表）
+        final FrameLayout dockWrap = new FrameLayout(this);
+        dockWrapView = dockWrap;
+        dockWrap.setClipToPadding(false);
+        dockWrap.setPadding(Ui.dp(56), Ui.dp(6), Ui.dp(56), Ui.dp(14));
+
+        FrameLayout dockCard = new FrameLayout(this);
+        dockCard.setBackground(Ui.bg(cCard, 28, 1, Theme.c("#14000000", "#22FFFFFF")));
+        dockCard.setElevation(Ui.dp(8));
+        Ui.shadow(dockCard, 28);
+        dockCard.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+
+        final View pill = new View(this);
+        pill.setBackground(Ui.bg(Theme.accentSoft(), 22));
+        dockPill = pill;
+        dockCard.addView(pill, new FrameLayout.LayoutParams(
+                Ui.dp(96), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final LinearLayout nav = Ui.row(this);
+        dockRow = nav;
+        String[] names = {"今日", "周课表"};
+        int[] icons = {R.drawable.ic_today, R.drawable.ic_week};
+        for (int i = 0; i < 2; i++) {
+            final int idx = i;
+            LinearLayout it = Ui.row(this);
+            it.setGravity(Gravity.CENTER);
+            it.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));
+
+            ImageView ic = new ImageView(this);
+            ic.setImageResource(icons[i]);
+            ic.setColorFilter(cText3);
+            it.addView(ic, Ui.lp(Ui.dp(19), Ui.dp(19)));
+
+            TextView lb = Ui.tv(this, names[i], 13f, cText3, false);
+            LinearLayout.LayoutParams llp = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            llp.leftMargin = Ui.dp(6);
+            it.addView(lb, llp);
+
+            it.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    if (idx != tab) Fx.haptic(v);
+                    showTab(idx);
+                }
+            });
+            Fx.press(it);
+            nav.addView(it, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            navIcon[i] = ic;
+            navLabel[i] = lb;
+        }
+        dockCard.addView(nav, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        nav.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int l, int t, int r, int b,
+                                       int ol, int ot, int or, int ob) {
+                int w = r - l;
+                int h = b - t;
+                if (w > 0 && h > 0 && dockPill != null) {
+                    int slotW = w / 2;
+                    ViewGroup.LayoutParams lp = dockPill.getLayoutParams();
+                    if (lp.width != slotW || lp.height != h) {
+                        lp.width = slotW;
+                        lp.height = h;
+                        dockPill.setLayoutParams(lp);
+                    }
+                    int activeIdx = (tab == 1) ? 1 : 0;
+                    dockPill.setTranslationX(activeIdx * (float) slotW);
+                }
+            }
+        });
+
+        dockWrap.addView(dockCard, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dockLp.gravity = Gravity.BOTTOM;
+        outer.addView(dockWrap, dockLp);
+
+        // Edge-to-Edge 系统安全区适配：顶部状态栏 & 底部手势导航条
         outer.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public android.view.WindowInsets onApplyWindowInsets(View v, android.view.WindowInsets insets) {
                 int topInset = insets.getSystemWindowInsetTop();
                 int bottomInset = insets.getSystemWindowInsetBottom();
-                if (topInset != statusTopInset || bottomInset != navBottomInset) {
-                    statusTopInset = topInset;
-                    navBottomInset = bottomInset;
-                    body.setPadding(0, statusTopInset, 0, navBottomInset);
-                }
+                hd.setPadding(Ui.dp(18), Ui.dp(10) + topInset, Ui.dp(14), Ui.dp(10));
+                dockWrap.setPadding(Ui.dp(56), Ui.dp(6), Ui.dp(56), Ui.dp(12) + bottomInset);
                 return insets;
             }
         });
         return outer;
     }
 
-    /** 统一 36dp 极简圆角图标按钮 */
-    private View headerIconBtn(int iconRes, int tint, int bgColor, int strokeColor,
-                               int sizeDp, int padDp, View.OnClickListener click) {
-        ImageView iv = new ImageView(this);
-        iv.setImageResource(iconRes);
-        iv.setColorFilter(tint);
-        int p = Ui.dp(padDp);
-        iv.setPadding(p, p, p, p);
-        iv.setBackground(strokeColor == 0 ? Ui.bg(bgColor, 11) : Ui.bg(bgColor, 11, 1, strokeColor));
-        if (strokeColor != 0) iv.setElevation(Ui.dp(1));
-        iv.setOnClickListener(click);
-        Fx.press(iv);
-        return iv;
-    }
-
-    /** 统一极简圆角文字/符号按钮（如 ‹、+） */
-    private TextView headerTextBtn(String text, float sp, int fg, int bgColor, int strokeColor,
-                                   View.OnClickListener click) {
-        TextView tv = Ui.tv(this, text, sp, fg, false);
-        tv.setGravity(Gravity.CENTER);
-        tv.setBackground(strokeColor == 0 ? Ui.bg(bgColor, 11) : Ui.bg(bgColor, 11, 1, strokeColor));
-        if (strokeColor != 0) tv.setElevation(Ui.dp(1));
-        tv.setOnClickListener(click);
-        Fx.press(tv);
-        return tv;
-    }
-
     @Override
     public void onBackPressed() {
         if (tab == 2) {
             showTab(lastMainTab);
-            return;
-        }
-        if (tab == 1) {
-            showTab(0);
             return;
         }
         super.onBackPressed();
@@ -460,16 +567,92 @@ public class MainActivity extends Activity {
             View cur = body.getChildAt(0);
             if (cur instanceof ScrollView) settingsScrollY = cur.getScrollY();
         }
-        final int prevTab = tab;
         boolean tabChanged = (tab != t);
         animIn = tabChanged || firstPaint;
         firstPaint = false;
         stopLivePulse();
         tab = t;
         if (t == 0 || t == 1) lastMainTab = t;
-        if (t != 1) activeWeekView = null;
-        hSub = null;
 
+        // 悬浮 2-Tab 胶囊底栏：在主页面滑行展示，进入设置页平滑收起
+        if (dockWrapView != null) {
+            if (t == 2) {
+                if (tabChanged && dockWrapView.getVisibility() == View.VISIBLE) {
+                    dockWrapView.animate().cancel();
+                    dockWrapView.animate().translationY(Ui.dp(72)).alpha(0f)
+                            .setDuration(180L).setInterpolator(Fx.EASE)
+                            .withEndAction(new Runnable() {
+                                public void run() {
+                                    if (tab == 2 && dockWrapView != null) {
+                                        dockWrapView.setVisibility(View.GONE);
+                                    }
+                                }
+                            }).start();
+                } else {
+                    dockWrapView.setVisibility(View.GONE);
+                }
+            } else {
+                dockWrapView.animate().cancel();
+                boolean wasHidden = dockWrapView.getVisibility() != View.VISIBLE;
+                dockWrapView.setVisibility(View.VISIBLE);
+                if (wasHidden && tabChanged) {
+                    dockWrapView.setTranslationY(Ui.dp(40));
+                    dockWrapView.setAlpha(0f);
+                    dockWrapView.animate().translationY(0f).alpha(1f)
+                            .setDuration(210L).setInterpolator(Fx.EASE).start();
+                } else {
+                    dockWrapView.setTranslationY(0f);
+                    dockWrapView.setAlpha(1f);
+                }
+            }
+        }
+        if (t < 2) {
+            if (dockPill != null && dockRow != null && dockRow.getWidth() > 0) {
+                float targetX = t * (dockRow.getWidth() / 2f);
+                if (tabChanged) {
+                    dockPill.animate().cancel();
+                    dockPill.animate().translationX(targetX)
+                            .setDuration(220L)
+                            .setInterpolator(Fx.EASE)
+                            .withLayer()
+                            .start();
+                } else {
+                    dockPill.setTranslationX(targetX);
+                }
+            }
+            for (int i = 0; i < 2; i++) {
+                boolean on = (i == t);
+                int c = on ? cAccent : cText3;
+                int from = Fx.navFrom(navLabel[i]);
+                navIcon[i].setColorFilter(c);
+                navLabel[i].setTextColor(c);
+                navLabel[i].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT,
+                        on ? Typeface.BOLD : Typeface.NORMAL);
+                if (tabChanged) {
+                    Fx.navTint(navIcon[i], navLabel[i], from, c);
+                    if (on) Fx.bounce(navIcon[i]);
+                }
+            }
+        }
+        if (btnPlus != null) btnPlus.setVisibility(t == 2 ? View.GONE : View.VISIBLE);
+        if (btnShare != null) btnShare.setVisibility(t == 1 ? View.VISIBLE : View.GONE);
+        if (btnSettings != null) btnSettings.setVisibility(t == 2 ? View.GONE : View.VISIBLE);
+        hWeek.setPadding(0, 0, 0, 0);
+        hWeek.setOnClickListener(null);
+        hDate.setOnClickListener(null);
+
+        gridSwapDir = (t == 1) ? weekSlideDir : 0;
+        if (t != 1) {
+            lastGrid = null;
+            weekSwitcher = null;
+        }
+        weekSlideDir = 0;
+        if (gridSwapDir != 0 && lastGrid != null && lastGrid.getParent() != null) {
+            ((ViewGroup) lastGrid.getParent()).removeView(lastGrid);
+            gridOld = lastGrid;
+        } else {
+            gridOld = null;
+        }
         while (body.getChildCount() > 1) body.removeViewAt(body.getChildCount() - 1);
         final View old = body.getChildCount() > 0 ? body.getChildAt(0) : null;
         final boolean fadeSwap = tabChanged && old != null;
@@ -484,27 +667,16 @@ public class MainActivity extends Activity {
         if (t == 2) keepScroll(v, settingsScrollY);
 
         final int serial = ++pageSerial;
-        boolean spatialZoom = fadeSwap && ((prevTab == 0 && t == 1) || (prevTab == 1 && t == 0));
-        if (spatialZoom) {
+        if (fadeSwap) {
             final View out = old;
-            Fx.zoomSwap(out, v, t == 1, new Runnable() {
+            Fx.fadeOut(out, new Runnable() {
                 public void run() {
                     if (serial != pageSerial) return;
                     if (out.getParent() == body) body.removeView(out);
                 }
             });
-        } else {
-            if (fadeSwap) {
-                final View out = old;
-                Fx.fadeOut(out, new Runnable() {
-                    public void run() {
-                        if (serial != pageSerial) return;
-                        if (out.getParent() == body) body.removeView(out);
-                    }
-                });
-            }
-            if (animIn) Fx.fadeIn(v, 0L);
         }
+        if (animIn) Fx.fadeIn(v, 0L);
         animIn = false;
     }
 
@@ -519,6 +691,21 @@ public class MainActivity extends Activity {
         }
         breatheDot = null;
         breatheRing = null;
+    }
+
+    private void setHeaderText(String weekTxt, String dateTxt, String subTxt, boolean animate) {
+        hWeek.animate().cancel();
+        hDate.animate().cancel();
+        hSub.animate().cancel();
+        hWeek.setAlpha(1f);
+        hDate.setAlpha(1f);
+        hSub.setAlpha(1f);
+        hWeek.setTranslationY(0f);
+        hDate.setTranslationY(0f);
+        hSub.setTranslationY(0f);
+        hWeek.setText(weekTxt);
+        hDate.setText(dateTxt);
+        hSub.setText(subTxt);
     }
 
     /**
@@ -572,31 +759,8 @@ public class MainActivity extends Activity {
         final int[] curDowRef = new int[]{initialDow};
         final int nowMin = nc.get(Calendar.HOUR_OF_DAY) * 60 + nc.get(Calendar.MINUTE);
 
-        ScrollView sv = new PinchZoomOutScrollView(this, new Runnable() {
-            public void run() {
-                if (tab == 0) {
-                    viewWeek = Math.max(1, Math.min(S.totalWeeks, S.weekOf(new Date())));
-                    showTab(1);
-                }
-            }
-        });
-        sv.setFillViewport(true);
-        sv.setClipToPadding(false);
-
-        LinearLayout col = Ui.col(this);
-        col.setPadding(Ui.dp(16), Ui.dp(10), Ui.dp(16), Ui.dp(24));
-
-        /* --- 今日平面专属极简顶栏（随整屏双指缩放联动） --- */
-        LinearLayout topBar = Ui.rowFull(this);
-        LinearLayout titleCol = Ui.col(this);
-        final TextView tvDate = Ui.tv(this, "", 21f, cText, true);
-        tvDate.setSingleLine(true);
-        tvDate.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        final TextView tvMeta = Ui.tv(this, "", 12f, cAccent, true);
-        tvMeta.setSingleLine(true);
-        tvMeta.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        hSub = tvMeta;
-        tvMeta.setOnClickListener(new View.OnClickListener() {
+        updateTodayHeader(nc, w, realDow, initialDow, animIn && !firstPaint);
+        hWeek.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 Fx.haptic(v);
                 ScheduleDialogs.showProfileManager(MainActivity.this, S, new ScheduleDialogs.OnChanged() {
@@ -608,49 +772,11 @@ public class MainActivity extends Activity {
                 });
             }
         });
-        titleCol.addView(tvDate);
-        LinearLayout.LayoutParams tmlp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tmlp.topMargin = Ui.dp(3);
-        titleCol.addView(tvMeta, tmlp);
-        LinearLayout.LayoutParams tclp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tclp.rightMargin = Ui.dp(8);
-        topBar.addView(titleCol, tclp);
 
-        View btnToWeek = headerIconBtn(R.drawable.ic_week, cAccent, Theme.accentSoft(),
-                Theme.soften(cAccent, Theme.dark() ? 0.35f : 0.22f), 36, 8,
-                new View.OnClickListener() {
-                    public void onClick(View v) {
-                        Fx.haptic(v);
-                        viewWeek = Math.max(1, Math.min(S.totalWeeks, S.weekOf(new Date())));
-                        showTab(1);
-                    }
-                });
-        topBar.addView(btnToWeek, Ui.lp(Ui.dp(36), Ui.dp(36)));
-
-        TextView btnAdd = headerTextBtn("+", 21f, cText, cCard, cLine, new View.OnClickListener() {
-            public void onClick(View v) { editCourse(null); }
-        });
-        LinearLayout.LayoutParams addLp = Ui.lp(Ui.dp(36), Ui.dp(36));
-        addLp.leftMargin = Ui.dp(6);
-        topBar.addView(btnAdd, addLp);
-
-        View btnGear = headerIconBtn(R.drawable.ic_settings, cText, cCard, cLine, 36, 8,
-                new View.OnClickListener() {
-                    public void onClick(View v) {
-                        Fx.haptic(v);
-                        lastMainTab = 0;
-                        showTab(2);
-                    }
-                });
-        LinearLayout.LayoutParams gearLp = Ui.lp(Ui.dp(36), Ui.dp(36));
-        gearLp.leftMargin = Ui.dp(6);
-        topBar.addView(btnGear, gearLp);
-
-        LinearLayout.LayoutParams tblp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tblp.bottomMargin = Ui.dp(12);
-        col.addView(topBar, tblp);
-
-        updateTodayHeader(tvDate, tvMeta, nc, w, realDow, initialDow);
+        ScrollView sv = new ScrollView(this);
+        sv.setClipToPadding(false);
+        LinearLayout col = Ui.col(this);
+        col.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(96));
 
         /* --- 7 天快捷日期条（切换日期时原地不动，仅更新选中态与下方内容平滑横滑） --- */
         final LinearLayout[] dayCells = new LinearLayout[7];
@@ -704,7 +830,7 @@ public class MainActivity extends Activity {
                     todayPickDow = (dayNum == realDow) ? 0 : dayNum;
                     styleDayStrip(dayCells, dayTvDay, dayTvNum, dayDots, realDow, dayNum);
                     Fx.pop(v);
-                    updateTodayHeader(tvDate, tvMeta, nc, w, realDow, dayNum);
+                    updateTodayHeader(nc, w, realDow, dayNum, true);
                     swapTodayContent(todayHost, now, w, realDow, dayNum, nowMin, dir,
                             new Runnable() {
                                 public void run() {
@@ -735,27 +861,22 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(todayHost, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView gestureHint = Ui.tv(this, "双指缩小展开周课表 · 长按课程记便签", 11f, cText3, false);
-        gestureHint.setGravity(Gravity.CENTER);
-        gestureHint.setAlpha(0.72f);
-        LinearLayout.LayoutParams ghlp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ghlp.topMargin = Ui.dp(16);
-        col.addView(gestureHint, ghlp);
-
         sv.addView(col);
         return sv;
     }
 
-    private void updateTodayHeader(TextView tvDate, TextView tvMeta, Calendar nc,
-                                   int w, int realDow, int showDow) {
+    private void updateTodayHeader(Calendar nc, int w, int realDow, int showDow, boolean animate) {
+        boolean isRealToday = (showDow == realDow);
         Calendar showCal = (Calendar) nc.clone();
         showCal.add(Calendar.DAY_OF_MONTH, showDow - realDow);
+        String wk = (!S.inTerm(w) ? "假期中 · " : ("第 " + w + " 周 · ")) + S.activeProfileName + " ▾";
         String dt = "周" + Store.DAY_SHORT[showDow - 1] + " · "
-                + (showCal.get(Calendar.MONTH) + 1) + "月" + showCal.get(Calendar.DAY_OF_MONTH) + "日";
-        String meta = (!S.inTerm(w) ? "假期中 · " : ("第 " + w + "/" + S.totalWeeks + " 周 · "))
-                + S.activeProfileName + " ▾";
-        tvDate.setText(dt);
-        tvMeta.setText(meta);
+                + (showCal.get(Calendar.MONTH) + 1) + " 月 " + showCal.get(Calendar.DAY_OF_MONTH) + " 日";
+        String sub = !S.inTerm(w)
+                ? ("第 1 周从 " + S.termStart + " 开始")
+                : ("本学期第 " + w + " / " + S.totalWeeks + " 周"
+                        + (isRealToday ? "" : " · 查看周" + Store.DAY_SHORT[showDow - 1]));
+        setHeaderText(wk, dt, sub, animate);
     }
 
     private void styleDayStrip(LinearLayout[] cells, TextView[] tvDay, TextView[] tvNum, View[] dots,
@@ -805,7 +926,6 @@ public class MainActivity extends Activity {
         if (isRealToday) {
             for (int i = 0; i < list.size(); i++) {
                 Store.Course c = list.get(i);
-                if (S.isCancelled(c, w)) continue;
                 int s = S.startMin(c), e = S.endMin(c);
                 if (live == null && nowMin >= s && nowMin < e) live = c;
                 if (next == null && nowMin < s) next = c;
@@ -864,7 +984,7 @@ public class MainActivity extends Activity {
             pct = Math.max(0, Math.min(100, pct));
             addLivePill(hc, "正在上课 · 还剩 " + Store.human(e - nowMin));
             addTitle(hc, live.name);
-            addMeta(hc, metaOf(live, w));
+            addMeta(hc, metaOf(live));
             BarView bv = new BarView(this);
             LinearLayout.LayoutParams blp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(13));
             blp.topMargin = Ui.dp(16);
@@ -887,18 +1007,17 @@ public class MainActivity extends Activity {
             hlp.topMargin = Ui.dp(8);
             hc.addView(hrow, hlp);
             if (next != null) {
-                addNextLine(hc, new Store.NextUp(next, 0), w);
+                addNextLine(hc, new Store.NextUp(next, 0));
             }
         } else if (next != null) {
             heroCourse = next;
             int gap = S.startMin(next) - nowMin;
-            String nextRoom = S.effectiveRoom(next, w);
-            boolean hasRoom = nextRoom != null && nextRoom.trim().length() > 0;
+            boolean hasRoom = next.room != null && next.room.trim().length() > 0;
             if (gap <= 30) {
                 // 赶课模式（课前 30 分钟内）：特大号突出教室，抬眼即走
                 addPill(hc, "即将上课 · 还有 " + Store.human(gap) + " 出发",
                         "#FFF4E5", "#B85C00", "#382610", "#FFB76B");
-                addTitle(hc, hasRoom ? nextRoom : next.name);
+                addTitle(hc, hasRoom ? next.room : next.name);
                 if (hasRoom) {
                     StringBuilder m = new StringBuilder();
                     m.append(next.name).append("  ·  ").append(S.timeText(next));
@@ -907,28 +1026,28 @@ public class MainActivity extends Activity {
                     }
                     addMeta(hc, m.toString());
                 } else {
-                    addMeta(hc, metaOf(next, w));
+                    addMeta(hc, metaOf(next));
                 }
             } else {
                 // 空档模式（距下节课超过 30 分钟）：主动告知可自由支配的空闲时长
                 addPill(hc, "接下来有 " + Store.human(gap) + " 空闲",
                         "#E8F5EF", "#177A5C", "#142E26", "#5FD4AE");
                 addTitle(hc, next.name);
-                addMeta(hc, "下节  " + metaOf(next, w));
+                addMeta(hc, "下节  " + metaOf(next));
             }
         } else if (!list.isEmpty()) {
             heroCourse = nu != null ? nu.course : null;
             addPill(hc, "今天的课已结束", "#F0F2F5", "#8A9099", "#2A2E35", "#9AA0A8");
             addTitle(hc, "可以休息了");
             addMeta(hc, "今天共 " + list.size() + " 节");
-            addNextLine(hc, nu, w);
+            addNextLine(hc, nu);
         } else {
             heroCourse = nu != null ? nu.course : null;
             String freeTag = overrideRule != null ? Store.overrideLabel(overrideRule) : "今天没课";
             addPill(hc, freeTag, "#F0F2F5", "#8A9099", "#2A2E35", "#9AA0A8");
             addTitle(hc, "全天自由");
             if (nu == null) addMeta(hc, "好好安排时间");
-            addNextLine(hc, nu, w);
+            addNextLine(hc, nu);
         }
         final Store.Course tapHero = heroCourse;
         if (tapHero != null) {
@@ -1113,7 +1232,7 @@ public class MainActivity extends Activity {
         } else {
             int effectiveNow = isRealToday ? nowMin : (showDow < realDow ? 9999 : -1);
             for (int i = 0; i < list.size(); i++) {
-                View card = todayItem(list.get(i), w, effectiveNow, i == 0, i == list.size() - 1);
+                View card = todayItem(list.get(i), effectiveNow, i == 0, i == list.size() - 1);
                 col.addView(card, itemLp());
             }
         }
@@ -1126,11 +1245,10 @@ public class MainActivity extends Activity {
         return p;
     }
 
-    private String metaOf(Store.Course c, int week) {
+    private String metaOf(Store.Course c) {
         StringBuilder sb = new StringBuilder();
         sb.append(Store.periodText(c)).append("  ").append(S.timeText(c));
-        String room = S.effectiveRoom(c, week);
-        if (room != null && room.length() > 0) sb.append("  ·  ").append(room);
+        if (c.room != null && c.room.length() > 0) sb.append("  ·  ").append(c.room);
         if (c.teacher != null && c.teacher.length() > 0) sb.append("  ·  ").append(c.teacher);
         return sb.toString();
     }
@@ -1212,7 +1330,7 @@ public class MainActivity extends Activity {
         parent.addView(m, lp);
     }
 
-    private void addNextLine(LinearLayout parent, Store.NextUp nu, int curWeek) {
+    private void addNextLine(LinearLayout parent, Store.NextUp nu) {
         if (nu == null) return;
         View div = new View(this);
         div.setBackgroundColor(Theme.fill());
@@ -1221,26 +1339,21 @@ public class MainActivity extends Activity {
         parent.addView(div, dlp);
 
         String when = nu.offsetDays == 0 ? "今天" : (nu.offsetDays == 1 ? "明天" : Store.DAY_NAME[nu.course.day - 1]);
-        String room = nu.offsetDays == 0 ? S.effectiveRoom(nu.course, curWeek) : nu.course.room;
         String s = "下节课   " + when + " " + S.ps[nu.course.from - 1] + "   " + nu.course.name
-                + (room != null && room.length() > 0 ? "   " + room : "");
+                + (nu.course.room != null && nu.course.room.length() > 0 ? "   " + nu.course.room : "");
         TextView t = Ui.tv(this, s, 12.5f, cText2, false);
         LinearLayout.LayoutParams lp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = Ui.dp(12);
         parent.addView(t, lp);
     }
 
-    private View todayItem(final Store.Course c, final int week, int nowMin, boolean isFirst, boolean isLast) {
+    private View todayItem(final Store.Course c, int nowMin, boolean isFirst, boolean isLast) {
         int s = S.startMin(c), e = S.endMin(c);
-        boolean cancelled = S.isCancelled(c, week);
         boolean ended = nowMin >= e;
-        boolean muted = ended || cancelled;
-        boolean live = !cancelled && nowMin >= s && nowMin < e;
-        String effRoom = S.effectiveRoom(c, week);
-        String note = S.noteOf(c, week);
-        int cc = muted ? Theme.c("#9AA0A8", "#6E747C") : Theme.course(Color.parseColor(c.color));
-        int nameColor = muted ? Theme.c("#8A9099", "#6E747C") : cText;
-        int metaColor = muted ? Theme.c("#A8AEB8", "#5E646C") : cText2;
+        boolean live = nowMin >= s && nowMin < e;
+        int cc = ended ? Theme.c("#9AA0A8", "#6E747C") : Theme.course(Color.parseColor(c.color));
+        int nameColor = ended ? Theme.c("#8A9099", "#6E747C") : cText;
+        int metaColor = ended ? Theme.c("#A8AEB8", "#5E646C") : cText2;
 
         // 外层：左侧垂直时间轴 + 右侧圆角课程卡片
         LinearLayout wrap = Ui.row(this);
@@ -1256,7 +1369,7 @@ public class MainActivity extends Activity {
         int nodeSize = live ? Ui.dp(11) : Ui.dp(9);
         if (live) {
             node.setBackground(Ui.bg(cDanger, 6, 2, Theme.soften(cDanger, 0.35f)));
-        } else if (muted) {
+        } else if (ended) {
             node.setBackground(Ui.bg(Theme.c("#C5CBD3", "#4B525C"), 5));
         } else {
             node.setBackground(Ui.bg(cCard, 5, 2, cc));
@@ -1272,7 +1385,7 @@ public class MainActivity extends Activity {
         wrap.addView(rail, railLp);
 
         LinearLayout item = Ui.row(this);
-        if (muted) {
+        if (ended) {
             item.setBackground(Ui.bg(Theme.fillSoft(), 18, 1, Theme.line()));
             item.setElevation(0f);
         } else {
@@ -1285,7 +1398,7 @@ public class MainActivity extends Activity {
         // 左侧时间块：课程色浅底 + 课程色字
         LinearLayout tc = Ui.col(this);
         tc.setGravity(Gravity.CENTER_HORIZONTAL);
-        tc.setBackground(Ui.bg(muted ? Theme.fill() : Theme.soften(cc, 0.13f), 13));
+        tc.setBackground(Ui.bg(ended ? Theme.fill() : Theme.soften(cc, 0.13f), 13));
         tc.setPadding(0, Ui.dp(9), 0, Ui.dp(9));
         TextView st = Ui.tv(this, c.from == c.to ? String.valueOf(c.from) : (c.from + "-" + c.to),
                 15f, cc, true);
@@ -1306,16 +1419,11 @@ public class MainActivity extends Activity {
         TextView nm = Ui.tv(this, c.name, 15.5f, nameColor, true);
         nm.setSingleLine(true);
         nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        if (muted) {
+        if (ended) {
             nm.setPaintFlags(nm.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
         }
         nameRow.addView(nm, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        if (cancelled) {
-            TextView tag = Ui.tv(this, "本周停课", 10.5f, Theme.c("#B85C00", "#FFB76B"), true);
-            tag.setBackground(Ui.bg(Theme.c("#FFF4E5", "#362512"), 6));
-            tag.setPadding(Ui.dp(7), Ui.dp(2), Ui.dp(7), Ui.dp(2));
-            nameRow.addView(tag);
-        } else if (live) {
+        if (live) {
             TextView tag = Ui.tv(this, "进行中", 10.5f, cDanger, true);
             tag.setBackground(Ui.bg(Theme.c("#FDECEC", "#3A1E1E"), 6));
             tag.setPadding(Ui.dp(7), Ui.dp(2), Ui.dp(7), Ui.dp(2));
@@ -1329,7 +1437,7 @@ public class MainActivity extends Activity {
         cc2.addView(nameRow);
 
         StringBuilder sb = new StringBuilder();
-        if (effRoom != null && effRoom.length() > 0) sb.append(effRoom);
+        if (c.room != null && c.room.length() > 0) sb.append(c.room);
         if (c.teacher != null && c.teacher.length() > 0) {
             if (sb.length() > 0) sb.append("  ·  ");
             sb.append(c.teacher);
@@ -1340,28 +1448,10 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams mlp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mlp.topMargin = Ui.dp(5);
         cc2.addView(meta, mlp);
-
-        if (note != null && note.length() > 0) {
-            TextView noteTv = Ui.tv(this, "便签 · " + note, 11.5f, Theme.c("#B85C00", "#FFB76B"), true);
-            noteTv.setBackground(Ui.bg(Theme.c("#FFF4E5", "#362512"), 7));
-            noteTv.setPadding(Ui.dp(8), Ui.dp(3), Ui.dp(8), Ui.dp(3));
-            LinearLayout.LayoutParams ntlp = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            ntlp.topMargin = Ui.dp(6);
-            cc2.addView(noteTv, ntlp);
-        }
         item.addView(cc2, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         item.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { courseDetail(c); }
-        });
-        item.setOnLongClickListener(new View.OnLongClickListener() {
-            public boolean onLongClick(View v) {
-                Fx.haptic(v);
-                ScheduleDialogs.showCoursePatchDialog(MainActivity.this, S, c, week, new ScheduleDialogs.OnChanged() {
-                    public void refresh() { showTab(0); }
-                });
-                return true;
-            }
         });
         Fx.press(item);
         wrap.addView(item, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1372,103 +1462,90 @@ public class MainActivity extends Activity {
 
     private View buildWeek() {
         final int cur = S.weekOf(new Date());
-        final LinearLayout col = Ui.col(this);
-        col.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(12), Ui.dp(8));
-
-        final WeekView wv = new WeekView(this);
-        activeWeekView = wv;
-        wv.setZoomTarget(col);
-
-        /* --- 周课表合体单行超薄顶栏（释放 +65dp 竖屏格子高度，双指放大时整屏联动） --- */
-        LinearLayout topBar = Ui.rowFull(this);
-
-        TextView btnBack = headerTextBtn("‹", 22f, cText, cCard, cLine, new View.OnClickListener() {
+        hWeek.setText("周课表 · " + S.activeProfileName + " ▾");
+        hWeek.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                Fx.haptic(v);
-                showTab(0);
+                ScheduleDialogs.showProfileManager(MainActivity.this, S, new ScheduleDialogs.OnChanged() {
+                    public void refresh() {
+                        viewWeek = Math.max(1, Math.min(S.totalWeeks, S.weekOf(new Date())));
+                        showTab(1);
+                    }
+                });
             }
         });
-        topBar.addView(btnBack, Ui.lp(Ui.dp(34), Ui.dp(34)));
-
-        LinearLayout weekPill = Ui.row(this);
-        weekPill.setBackground(Ui.bg(cCard, 11, 1, cLine));
-        weekPill.setElevation(Ui.dp(1));
-        weekPill.setPadding(Ui.dp(2), 0, Ui.dp(2), 0);
-
-        TextView prev = Ui.tv(this, "‹", 18f, cText2, true);
-        prev.setGravity(Gravity.CENTER);
-        prev.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                if (viewWeek > 1) {
-                    Fx.haptic(v);
-                    wv.animateToWeek(viewWeek - 1);
-                }
-            }
+        hDate.setText(viewWeek == cur ? "第 " + viewWeek + " 周 · 本周" : "第 " + viewWeek + " 周");
+        hDate.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { pickWeek(); }
         });
-        Fx.press(prev);
-        weekPill.addView(prev, Ui.lp(Ui.dp(28), Ui.dp(34)));
+        Store.Plan curPlan = S.planToday();
+        hSub.setText("共 " + S.totalWeeks + " 周 · "
+                + (curPlan == null ? "默认作息" : curPlan.nameOr()) + " · 左右滑翻周 / 点空白加课");
 
-        final TextView lbl = Ui.tv(this, "第 " + viewWeek + " 周 ▾", 13.5f, cText, true);
+        LinearLayout col = Ui.col(this);
+        col.setPadding(Ui.dp(16), Ui.dp(2), Ui.dp(16), Ui.dp(88));
+
+        FrameLayout bar = new FrameLayout(this);
+        bar.setBackground(Ui.bg(cCard, 14));
+        bar.setElevation(Ui.dp(1));
+        bar.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(10), Ui.dp(8));
+
+        final TextView lbl = Ui.tv(this, "第 " + viewWeek + " 周  ▾", 14f, cText, true);
         lbl.setGravity(Gravity.CENTER);
-        lbl.setPadding(Ui.dp(6), 0, Ui.dp(6), 0);
         lbl.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { pickWeek(); }
         });
-        Fx.press(lbl);
-        weekPill.addView(lbl, Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(34)));
+        FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(34));
+        llp.gravity = Gravity.CENTER_VERTICAL;
+        bar.addView(lbl, llp);
 
-        TextView nxt = Ui.tv(this, "›", 18f, cText2, true);
-        nxt.setGravity(Gravity.CENTER);
+        TextView prev = navBtn("‹", false);
+        prev.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (viewWeek > 1) { viewWeek--; weekSlideDir = -1; showTab(1); }
+            }
+        });
+        Fx.press(prev);
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(Ui.dp(34), Ui.dp(34));
+        plp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+        bar.addView(prev, plp);
+
+        // 「本周」不在当前周时只是 INVISIBLE，位置恒定，不会让中间那行字动。
+        final FrameLayout backWrap = new FrameLayout(this);
+        TextView back = Ui.tv(this, "本周", 12.5f, cAccent, true);
+        back.setGravity(Gravity.CENTER);
+        backWrap.addView(back, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (viewWeek == cur) {
+            backWrap.setVisibility(View.INVISIBLE);
+        } else {
+            backWrap.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    weekSlideDir = S.weekOf(new Date()) > viewWeek ? 1 : -1;
+                    viewWeek = S.weekOf(new Date());
+                    showTab(1);
+                }
+            });
+            Fx.press(backWrap);
+        }
+
+        TextView nxt = navBtn("›", false);
         nxt.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                if (viewWeek < S.totalWeeks) {
-                    Fx.haptic(v);
-                    wv.animateToWeek(viewWeek + 1);
-                }
+                if (viewWeek < S.totalWeeks) { viewWeek++; weekSlideDir = 1; showTab(1); }
             }
         });
         Fx.press(nxt);
-        weekPill.addView(nxt, Ui.lp(Ui.dp(28), Ui.dp(34)));
 
-        LinearLayout.LayoutParams wplp = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(34));
-        wplp.leftMargin = Ui.dp(8);
-        topBar.addView(weekPill, wplp);
+        LinearLayout rightGroup = Ui.row(this);
+        rightGroup.addView(backWrap, Ui.lp(Ui.dp(44), Ui.dp(34)));
+        rightGroup.addView(nxt, Ui.lp(Ui.dp(34), Ui.dp(34)));
+        FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(34));
+        rlp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+        bar.addView(rightGroup, rlp);
 
-        final TextView backCur = Ui.tv(this, "本周", 11.5f, cAccent, true);
-        backCur.setGravity(Gravity.CENTER);
-        backCur.setBackground(Ui.bg(Theme.accentSoft(), 10));
-        backCur.setPadding(Ui.dp(9), 0, Ui.dp(9), 0);
-        backCur.setVisibility(viewWeek == cur ? View.GONE : View.VISIBLE);
-        backCur.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                int target = Math.max(1, Math.min(S.totalWeeks, S.weekOf(new Date())));
-                if (target != viewWeek) {
-                    Fx.haptic(v);
-                    wv.animateToWeek(target);
-                }
-            }
-        });
-        Fx.press(backCur);
-        LinearLayout.LayoutParams bclp = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(30));
-        bclp.leftMargin = Ui.dp(6);
-        topBar.addView(backCur, bclp);
-
-        topBar.addView(new View(this), Ui.lp(0, 1, 1f));
-
-        TextView btnAdd = headerTextBtn("+", 20f, cText, cCard, cLine, new View.OnClickListener() {
-            public void onClick(View v) { editCourse(null); }
-        });
-        topBar.addView(btnAdd, Ui.lp(Ui.dp(34), Ui.dp(34)));
-
-        View btnShareWk = headerIconBtn(R.drawable.ic_share, cText, cCard, cLine, 34, 8,
-                new View.OnClickListener() {
-                    public void onClick(View v) { shareWeek(); }
-                });
-        LinearLayout.LayoutParams shlp = Ui.lp(Ui.dp(34), Ui.dp(34));
-        shlp.leftMargin = Ui.dp(6);
-        topBar.addView(btnShareWk, shlp);
-
-        col.addView(topBar, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(bar, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 校验当前双人对比课表是否仍有效
         if (compareProfile != null) {
@@ -1482,14 +1559,14 @@ public class MainActivity extends Activity {
             }
             if (!found) compareProfile = null;
         }
+        ArrayList<ScheduleCompare.FreeSlot> compareSlots = compareProfile != null
+                ? ScheduleCompare.findCommonFree(S, compareProfile, viewWeek) : null;
         final TextView[] compareTvRef = new TextView[1];
         if (compareProfile != null) {
-            ArrayList<ScheduleCompare.FreeSlot> compareSlots =
-                    ScheduleCompare.findCommonFree(S, compareProfile, viewWeek);
             LinearLayout cb = Ui.rowFull(this);
             cb.setBackground(Ui.bg(Theme.c("#E8F5EF", "#142E26"), 12, 1,
                     Theme.c("#9AD6C2", "#26594A")));
-            cb.setPadding(Ui.dp(12), Ui.dp(6), Ui.dp(10), Ui.dp(6));
+            cb.setPadding(Ui.dp(12), Ui.dp(7), Ui.dp(10), Ui.dp(7));
             int slotCnt = compareSlots == null ? 0 : compareSlots.size();
             TextView cbt = Ui.tv(this,
                     "共同空闲对比 · " + compareProfile.name + "（本周 " + slotCnt + " 段）",
@@ -1508,35 +1585,25 @@ public class MainActivity extends Activity {
             });
             cb.addView(cbx);
             LinearLayout.LayoutParams cblp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            cblp.topMargin = Ui.dp(6);
+            cblp.topMargin = Ui.dp(8);
             col.addView(cb, cblp);
         }
 
-        // 单画布 120Hz 连续长卷翻周：左侧时间轴固定、右侧 7 天无缝横滑，翻周零视图重建
+        // 完全还原 v3.0.1 周课表跟手翻周手感（配预缓存绘制优化）
+        weekSwitcher = null;
+        final WeekView wv = new WeekView(this);
         wv.bind(S, viewWeek, new WeekView.OnCourseClick() {
             public void onClick(Store.Course c) { courseDetail(c); }
         });
-        if (compareProfile != null) wv.setCompareProfile(compareProfile);
-        wv.setOnWeekChanged(new WeekView.OnWeekChanged() {
-            public void onChanged(int newWeek) {
-                viewWeek = newWeek;
-                int nowWk = S.weekOf(new Date());
-                lbl.setText("第 " + viewWeek + " 周 ▾");
-                backCur.setVisibility(viewWeek == nowWk ? View.GONE : View.VISIBLE);
-                if (compareProfile != null && compareTvRef[0] != null) {
-                    int cnt = ScheduleCompare.findCommonFree(S, compareProfile, viewWeek).size();
-                    compareTvRef[0].setText("共同空闲对比 · " + compareProfile.name + "（本周 " + cnt + " 段）");
+        if (compareSlots != null) wv.setCompareFreeSlots(compareSlots);
+        wv.setOnWeekSwipe(new WeekView.OnWeekSwipe() {
+            public void onSwipe(int delta) {
+                int target = viewWeek + delta;
+                if (target >= 1 && target <= S.totalWeeks) {
+                    viewWeek = target;
+                    weekSlideDir = delta;
+                    showTab(1);
                 }
-            }
-        });
-        wv.setOnCourseLongClick(new WeekView.OnCourseLongClick() {
-            public void onLongClick(Store.Course c, int wk) {
-                ScheduleDialogs.showCoursePatchDialog(MainActivity.this, S, c, wk,
-                        new ScheduleDialogs.OnChanged() {
-                            public void refresh() {
-                                if (activeWeekView != null) activeWeekView.refreshData();
-                            }
-                        });
             }
         });
         wv.setOnEmptySlotClick(new WeekView.OnEmptySlotClick() {
@@ -1544,22 +1611,32 @@ public class MainActivity extends Activity {
                 editCourseAt(day, period);
             }
         });
-        wv.setOnZoomToToday(new WeekView.OnZoomToToday() {
-            public void onZoomToToday(int focusDay, int wk) {
-                if (tab != 1) return;
-                int curWk = S.weekOf(new Date());
-                int realDow = Store.dayIndex(new Date());
-                if (wk == curWk && focusDay >= 1 && focusDay <= 7) {
-                    todayPickDow = (focusDay == realDow) ? 0 : focusDay;
-                } else {
-                    todayPickDow = 0;
-                }
-                showTab(0);
-            }
-        });
+        final FrameLayout grid = new FrameLayout(this);
         LinearLayout.LayoutParams glp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        glp.topMargin = Ui.dp(6);
-        col.addView(wv, glp);
+        glp.topMargin = Ui.dp(10);
+        col.addView(grid, glp);
+
+        final View oldGrid = gridOld;
+        gridOld = null;
+        final int dir = gridSwapDir;
+        gridSwapDir = 0;
+        lastGrid = wv;
+        if (oldGrid != null && dir != 0) {
+            grid.addView(oldGrid, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            grid.addView(wv, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            float w = Math.max(getResources().getDisplayMetrics().widthPixels * 0.25f,
+                    Math.abs(oldGrid.getTranslationX()) + Ui.dp(64));
+            Fx.swap(oldGrid, wv, dir, w, 240L, new Runnable() {
+                public void run() {
+                    if (oldGrid.getParent() == grid) grid.removeView(oldGrid);
+                }
+            });
+        } else {
+            grid.addView(wv, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
 
         return col;
     }
@@ -1593,8 +1670,8 @@ public class MainActivity extends Activity {
             t.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     bs.dismiss();
-                    if (activeWeekView != null) {
-                        activeWeekView.animateToWeek(wk);
+                    if (weekSwitcher != null) {
+                        weekSwitcher.go(wk);
                     } else {
                         viewWeek = wk;
                         showTab(1);
@@ -1617,8 +1694,8 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 int target = Math.max(1, Math.min(total, cur));
                 bs.dismiss();
-                if (activeWeekView != null) {
-                    activeWeekView.animateToWeek(target);
+                if (weekSwitcher != null) {
+                    weekSwitcher.go(target);
                 } else {
                     viewWeek = target;
                     showTab(1);
@@ -1709,28 +1786,18 @@ public class MainActivity extends Activity {
     /* ================= 设置（极简一页式 4 分组） ================= */
 
     private View buildSettings() {
-        ScrollView sv = new ScrollView(this);
-        sv.setClipToPadding(false);
-        LinearLayout col = Ui.col(this);
-        col.setPadding(Ui.dp(16), Ui.dp(10), Ui.dp(16), Ui.dp(32));
-
-        /* --- 设置页专属单行顶栏 --- */
-        LinearLayout topBar = Ui.rowFull(this);
-        TextView btnBack = headerTextBtn("‹", 22f, cText, cCard, cLine, new View.OnClickListener() {
+        setHeaderText("‹ 返回", "设置", "零依赖纯原生 · 数据保存在本机", animIn && !firstPaint);
+        hWeek.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 Fx.haptic(v);
                 showTab(lastMainTab);
             }
         });
-        topBar.addView(btnBack, Ui.lp(Ui.dp(36), Ui.dp(36)));
-        TextView tvSet = Ui.tv(this, "设置", 20f, cText, true);
-        LinearLayout.LayoutParams slp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        slp.leftMargin = Ui.dp(10);
-        topBar.addView(tvSet, slp);
-        topBar.addView(Ui.tv(this, "v" + Updater.currentName(this), 12f, cText3, false));
-        LinearLayout.LayoutParams tblp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tblp.bottomMargin = Ui.dp(4);
-        col.addView(topBar, tblp);
+
+        ScrollView sv = new ScrollView(this);
+        sv.setClipToPadding(false);
+        LinearLayout col = Ui.col(this);
+        col.setPadding(Ui.dp(16), Ui.dp(6), Ui.dp(16), Ui.dp(48));
 
         /* ---- 1. 课表与学期 ---- */
         col.addView(sectionTitle("课表与学期"));
@@ -1829,25 +1896,6 @@ public class MainActivity extends Activity {
                         });
             }
         }));
-        cCourse.addView(sep());
-        cCourse.addView(rowItem("好友课表口令交换", "生成口令或导入对比", true, new View.OnClickListener() {
-            public void onClick(View v) {
-                Fx.haptic(v);
-                ScheduleDialogs.showShareCodeExchange(MainActivity.this, S, viewWeek,
-                        new ScheduleDialogs.OnCompareSelect() {
-                            public void onSelect(Store.ScheduleProfile other) {
-                                compareProfile = other;
-                                if (other != null) {
-                                    toast("已导入并高亮「" + other.name + "」共同空闲");
-                                    showTab(1);
-                                }
-                            }
-                        },
-                        new ScheduleDialogs.OnChanged() {
-                            public void refresh() { showTab(tab); }
-                        });
-            }
-        }));
         col.addView(cCourse);
 
         /* ---- 2. 教务导入与同步 ---- */
@@ -1903,15 +1951,6 @@ public class MainActivity extends Activity {
                     public void on(int v) { applyThemeMode(v); }
                 }));
         cLook.addView(sep());
-        cLook.addView(rowItem("夜间自动护眼深色",
-                Theme.autoNight() ? "已开启 · 21:00–07:00" : "已关闭", false,
-                new View.OnClickListener() {
-                    public void onClick(View v) {
-                        Fx.haptic(v);
-                        applyAutoNight(!Theme.autoNight());
-                    }
-                }));
-        cLook.addView(sep());
         cLook.addView(accentRow());
         cLook.addView(sep());
         cLook.addView(choiceRow("课表字号", new String[]{"紧凑", "标准", "大号"},
@@ -1953,7 +1992,7 @@ public class MainActivity extends Activity {
                     public void onClick(View v) { Fx.haptic(v); pinWidget(); }
                 }));
         col.addView(cLook);
-        col.addView(noteText("今日页双指缩小进入周课表，周课表双指放大或按返回回到今日；周课表支持单画布无残影滑周、长按课程记便签或本周临时换教室。"));
+        col.addView(noteText("周课表支持双指捏合缩放与双击复位，无需手动调格子大小。"));
 
         /* ---- 4. 数据与关于 ---- */
         col.addView(sectionTitle("数据与关于"));
@@ -2382,9 +2421,6 @@ public class MainActivity extends Activity {
     /* ================= 弹窗：课程 ================= */
 
     private void courseDetail(final Store.Course c) {
-        final int detailWeek = (tab == 1)
-                ? viewWeek
-                : Math.max(1, Math.min(S.totalWeeks, S.weekOf(new Date())));
         int col = Theme.course(Color.parseColor(c.color));
         final BottomSheet bs = BottomSheet.create(this, c.name,
                 Store.DAY_NAME[c.day - 1] + " · " + Store.periodText(c) + " · " + S.timeText(c),
@@ -2396,35 +2432,13 @@ public class MainActivity extends Activity {
         infoCard.setPadding(Ui.dp(16), Ui.dp(14), Ui.dp(16), Ui.dp(14));
 
         addSheetMetaRow(infoCard, "时间", Store.DAY_NAME[c.day - 1] + " " + Store.periodText(c) + "（" + S.timeText(c) + "）");
-        String effRoom = S.effectiveRoom(c, detailWeek);
-        Store.CoursePatch patch = S.patchOf(c.id, detailWeek);
-        if (effRoom != null && effRoom.length() > 0) {
-            String roomText = (patch != null && patch.room.length() > 0 && c.room != null && c.room.length() > 0)
-                    ? (effRoom + "（第 " + detailWeek + " 周临时，原：" + c.room + "）")
-                    : effRoom;
-            addSheetMetaRow(infoCard, "教室", roomText);
-        }
+        if (c.room != null && c.room.length() > 0) addSheetMetaRow(infoCard, "教室", c.room);
         if (c.teacher != null && c.teacher.length() > 0) addSheetMetaRow(infoCard, "教师", c.teacher);
         addSheetMetaRow(infoCard, "周次", S.weeksText(c));
-        if (patch != null && patch.cancelled) {
-            addSheetMetaRow(infoCard, "状态", "第 " + detailWeek + " 周已标记停课 / 请假");
-        }
-        if (patch != null && patch.note.length() > 0) {
-            addSheetMetaRow(infoCard, "便签", patch.note);
-        }
         bs.body.addView(infoCard);
 
-        bs.addButton(this, "本周调整 / 便签", false, false, new View.OnClickListener() {
-            public void onClick(View v) {
-                bs.dismiss();
-                ScheduleDialogs.showCoursePatchDialog(MainActivity.this, S, c, detailWeek,
-                        new ScheduleDialogs.OnChanged() {
-                            public void refresh() {
-                                if (tab == 1 && activeWeekView != null) activeWeekView.refreshData();
-                                else showTab(tab);
-                            }
-                        });
-            }
+        bs.addButton(this, "关闭", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
         });
         bs.addButton(this, "编辑课程", true, false, new View.OnClickListener() {
             public void onClick(View v) {
@@ -2449,7 +2463,7 @@ public class MainActivity extends Activity {
         parent.addView(row);
     }
 
-    /** 设置页里的主题色圆点选择器（5 套精选纯色 + 第 6 颗 Android 12+ 壁纸动态取色） */
+    /** 设置页里的 5 套主题色圆点选择器 */
     private View accentRow() {
         LinearLayout r = Ui.rowFull(this);
         r.setPadding(Ui.dp(16), Ui.dp(13), Ui.dp(16), Ui.dp(13));
@@ -2460,12 +2474,10 @@ public class MainActivity extends Activity {
             final int idx = i;
             boolean sel = (i == Theme.accentIndex());
             int col = Theme.accentOf(i);
-            TextView dot = Ui.tv(this, i == Theme.ACCENT_DYNAMIC ? "壁" : "", 9.5f,
-                    Theme.accentOn(), true);
-            dot.setGravity(Gravity.CENTER);
+            View dot = new View(this);
             dot.setBackground(sel ? Ui.bg(col, 14, 3, cCard) : Ui.bg(col, 12));
             LinearLayout.LayoutParams dlp = Ui.lp(Ui.dp(sel ? 26 : 22), Ui.dp(sel ? 26 : 22));
-            if (i > 0) dlp.leftMargin = Ui.dp(8);
+            if (i > 0) dlp.leftMargin = Ui.dp(10);
             dot.setElevation(sel ? Ui.dp(3) : 0f);
             dot.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -3729,7 +3741,7 @@ public class MainActivity extends Activity {
         repairSyncUrl();
         syncing = true;
         final AlertDialog busy = silent ? null : busyDialog("正在获取课表…");
-        if (silent && hSub != null) hSub.setText("正在更新课表…");
+        if (silent) hSub.setText("正在更新课表…");
         Net.Cb cb = new Net.Cb() {
             public void ok(String body) {
                 syncing = false;
@@ -4424,100 +4436,5 @@ public class MainActivity extends Activity {
 
     private void toast(String s) {
         android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show();
-    }
-
-    /** 今日页滚动容器：支持双指缩小平滑跟手进入周课表，单指滚动与点击不受影响 */
-    private static class PinchZoomOutScrollView extends ScrollView {
-        private final ScaleGestureDetector detector;
-        private final Runnable onZoomOut;
-        private boolean pinching = false;
-        private boolean cancelledChild = false;
-        private boolean triggered = false;
-        private float zoomAcc = 1f;
-
-        PinchZoomOutScrollView(Context ctx, final Runnable onZoomOut) {
-            super(ctx);
-            this.onZoomOut = onZoomOut;
-            this.detector = new ScaleGestureDetector(ctx, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
-                @Override
-                public boolean onScaleBegin(ScaleGestureDetector d) {
-                    animate().cancel();
-                    pinching = true;
-                    triggered = false;
-                    zoomAcc = 1f;
-                    setPivotX(d.getFocusX());
-                    setPivotY(d.getFocusY());
-                    return true;
-                }
-
-                @Override
-                public boolean onScale(ScaleGestureDetector d) {
-                    if (triggered) return true;
-                    zoomAcc = Math.max(0.65f, Math.min(1.08f, zoomAcc * d.getScaleFactor()));
-                    if (zoomAcc <= 1f) {
-                        float vis = 1f - (1f - zoomAcc) * 0.65f;
-                        setScaleX(vis);
-                        setScaleY(vis);
-                        float progress = Math.min(1f, (1f - zoomAcc) / 0.22f);
-                        setAlpha(1f - progress * 0.30f);
-                        if (zoomAcc <= 0.80f && onZoomOut != null) {
-                            triggered = true;
-                            Fx.haptic(PinchZoomOutScrollView.this);
-                            onZoomOut.run();
-                        }
-                    } else {
-                        float vis = 1f + (zoomAcc - 1f) * 0.16f;
-                        setScaleX(vis);
-                        setScaleY(vis);
-                        setAlpha(1f);
-                    }
-                    return true;
-                }
-
-                @Override
-                public void onScaleEnd(ScaleGestureDetector d) {
-                    if (triggered) return;
-                    if (zoomAcc <= 0.88f && onZoomOut != null) {
-                        triggered = true;
-                        Fx.haptic(PinchZoomOutScrollView.this);
-                        onZoomOut.run();
-                    } else {
-                        animate().scaleX(1f).scaleY(1f).alpha(1f)
-                                .setDuration(180L).setInterpolator(Fx.EASE).start();
-                    }
-                }
-            });
-        }
-
-        @Override
-        public boolean dispatchTouchEvent(MotionEvent ev) {
-            detector.onTouchEvent(ev);
-            int action = ev.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) {
-                pinching = false;
-                cancelledChild = false;
-                triggered = false;
-            }
-            if (ev.getPointerCount() >= 2 || pinching || detector.isInProgress()) {
-                pinching = true;
-                if (!cancelledChild) {
-                    cancelledChild = true;
-                    MotionEvent cancel = MotionEvent.obtain(ev);
-                    cancel.setAction(MotionEvent.ACTION_CANCEL);
-                    super.dispatchTouchEvent(cancel);
-                    cancel.recycle();
-                }
-                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                    pinching = false;
-                    cancelledChild = false;
-                    if (!triggered && (getScaleX() != 1f || getAlpha() != 1f)) {
-                        animate().scaleX(1f).scaleY(1f).alpha(1f)
-                                .setDuration(180L).setInterpolator(Fx.EASE).start();
-                    }
-                }
-                return true;
-            }
-            return super.dispatchTouchEvent(ev);
-        }
     }
 }

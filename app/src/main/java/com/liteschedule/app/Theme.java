@@ -3,15 +3,12 @@ package com.liteschedule.app;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Color;
-import android.os.Build;
-
-import java.util.Calendar;
 
 /**
- * 浅色 / 深色两套取值 + 5 套精选主题色 + Android 12+ 动态壁纸取色（Material You）+ 夜间自动护眼。
+ * 浅色 / 深色两套取值 + 5 套精选主题强调色盘。
  *
  * 用法：先在 Activity.onCreate 里 Theme.init(this)，之后一律从这里取色。
- * 所有主题偏好统一存在 SharedPreferences("kcb")，清除全部数据时会一并复位。
+ * 三档深浅模式与主题色序号统一存在 SharedPreferences("kcb")，清除全部数据时会一并复位。
  */
 public class Theme {
 
@@ -19,61 +16,24 @@ public class Theme {
     public static final int MODE_LIGHT = 1;
     public static final int MODE_DARK = 2;
 
-    /** 下标 5 为 Android 12+ 系统壁纸动态取色（旧系统自动回退克莱因蓝） */
-    public static final int ACCENT_DYNAMIC = 5;
-    public static final String[] ACCENT_NAMES = {"克莱因蓝", "森林绿", "暖琥珀", "薰衣草紫", "极简石墨", "壁纸取色"};
-    private static final String[] ACCENT_LIGHT = {"#3B6FE0", "#248A5E", "#C6721A", "#7B52C7", "#2A2F36", "#3B6FE0"};
-    private static final String[] ACCENT_DARK  = {"#6E9BFF", "#4CC38A", "#F0A44B", "#AE87F5", "#DCE1EA", "#6E9BFF"};
+    public static final String[] ACCENT_NAMES = {"克莱因蓝", "森林绿", "暖琥珀", "薰衣草紫", "极简石墨"};
+    private static final String[] ACCENT_LIGHT = {"#3B6FE0", "#248A5E", "#C6721A", "#7B52C7", "#2A2F36"};
+    private static final String[] ACCENT_DARK  = {"#6E9BFF", "#4CC38A", "#F0A44B", "#AE87F5", "#DCE1EA"};
 
     private static final String PREF = "kcb";
     private static final String KEY = "themeMode";
     private static final String KEY_ACCENT = "accentIndex";
-    private static final String KEY_AUTO_NIGHT = "autoNightDark";
 
     private static boolean dark = false;
     private static int mode = MODE_SYSTEM;
     private static int accentIdx = 0;
-    private static boolean autoNight = false;
-    private static int dynamicLight = 0xFF3B6FE0;
-    private static int dynamicDark = 0xFF6E9BFF;
-    private static boolean hasDynamic = false;
 
     public static void init(Context c) {
         mode = readMode(c);
         accentIdx = readAccent(c);
-        autoNight = c.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean(KEY_AUTO_NIGHT, false);
-        loadDynamicAccent(c);
-        dark = resolveDark(c);
-    }
-
-    private static void loadDynamicAccent(Context c) {
-        if (Build.VERSION.SDK_INT >= 31) {
-            try {
-                dynamicLight = c.getResources().getColor(android.R.color.system_accent1_600, null);
-                dynamicDark = c.getResources().getColor(android.R.color.system_accent1_200, null);
-                hasDynamic = true;
-                return;
-            } catch (Throwable ignored) {
-            }
-        }
-        hasDynamic = false;
-        dynamicLight = 0xFF3B6FE0;
-        dynamicDark = 0xFF6E9BFF;
-    }
-
-    public static boolean supportsDynamicColor() {
-        return Build.VERSION.SDK_INT >= 31 && hasDynamic;
-    }
-
-    private static boolean resolveDark(Context c) {
-        if (mode == MODE_LIGHT) return false;
-        if (mode == MODE_DARK) return true;
-        if (systemDark(c)) return true;
-        if (autoNight) {
-            int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-            return hour >= 21 || hour < 7;
-        }
-        return false;
+        dark = (mode == MODE_LIGHT) ? false
+                : (mode == MODE_DARK) ? true
+                : systemDark(c);
     }
 
     /** 用户选的档位：0 跟随系统 / 1 浅色 / 2 深色 */
@@ -85,23 +45,14 @@ public class Theme {
         return accentIdx;
     }
 
-    public static boolean autoNight() {
-        return autoNight;
-    }
-
-    public static void setAutoNight(Context c, boolean on) {
-        autoNight = on;
-        c.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-                .edit().putBoolean(KEY_AUTO_NIGHT, on).apply();
-        dark = resolveDark(c);
-    }
-
     /** 存下来并立刻生效；界面由调用方重建 */
     public static void setMode(Context c, int m) {
         mode = m;
         c.getSharedPreferences(PREF, Context.MODE_PRIVATE)
                 .edit().putInt(KEY, m).apply();
-        dark = resolveDark(c);
+        dark = (m == MODE_LIGHT) ? false
+                : (m == MODE_DARK) ? true
+                : systemDark(c);
     }
 
     public static void setAccent(Context c, int idx) {
@@ -167,7 +118,6 @@ public class Theme {
 
     public static int accentOf(int idx) {
         int i = Math.max(0, Math.min(ACCENT_LIGHT.length - 1, idx));
-        if (i == ACCENT_DYNAMIC) return dark ? dynamicDark : dynamicLight;
         return c(ACCENT_LIGHT[i], ACCENT_DARK[i]);
     }
 

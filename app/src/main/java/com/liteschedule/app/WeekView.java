@@ -10,20 +10,15 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
-import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
-import android.widget.OverScroller;
 
 import java.util.ArrayList;
-import java.util.Calendar;
-import java.util.Date;
 
 /**
- * 周课表网格（v4.0 单画布 120Hz 长卷引擎）：
- * - 左侧 1..N 节时间列纹丝不动，右侧 7 天表头与课程格子在同一张连续 Canvas 长卷上无缝平推；
- * - 使用原生 VelocityTracker + OverScroller 承接手指真实初速度，零残影、零重建顿挫；
- * - 支持双指捏合缩放 / 双击复位、点空白格加课、长按课程仅本周临时改教室/标停课/记便签。
+ * 周课表网格：自绘。
+ * 100% 时一屏正好铺满全部节次；把格子放大（Store.weekRowScale / weekColScale）后
+ * 内容比屏幕大，可以直接按住拖动查看，表头和左侧时间列固定不动；双击回到 100%。
  */
 public class WeekView extends View {
 
@@ -31,101 +26,75 @@ public class WeekView extends View {
         void onClick(Store.Course c);
     }
 
-    public interface OnCourseLongClick {
-        void onLongClick(Store.Course c, int week);
+    public interface OnWeekSwipe {
+        /** delta: -1 上一周，+1 下一周 */
+        void onSwipe(int delta);
     }
 
-    public interface OnWeekChanged {
-        void onChanged(int newWeek);
+    /** 实时 1:1 双缓冲跟手拖拽翻周回调（类似 ViewPager，无重建卡顿） */
+    public interface OnWeekDrag {
+        void onDragStart();
+        void onDrag(float dx);
+        void onRelease(int delta, float dx);
     }
 
     public interface OnEmptySlotClick {
+        /** day: 1..7, period: 1..rows */
         void onEmpty(int day, int period);
-    }
-
-    public interface OnZoomToToday {
-        /** 双指放大进入今日页：focusDay 为双指落点所在星期（1..7，0 表示非日期列），week 为当前周 */
-        void onZoomToToday(int focusDay, int week);
-    }
-
-    /** 单周预缓存快照：确保 120Hz 滑动绘制期间零 SimpleDateFormat / Calendar 分配 */
-    private static class WeekSlice {
-        int week = -1;
-        int todayDow = 0;
-        @SuppressWarnings("unchecked")
-        final ArrayList<Store.Course>[] days = new ArrayList[7];
-        final String[] dateMd = new String[7];
-        ArrayList<ScheduleCompare.FreeSlot> compareSlots = null;
     }
 
     private Store S;
     private int week = 1;
-    private Store.ScheduleProfile compareProfile = null;
+    private int todayDow = 0;
     private OnCourseClick listener;
-    private OnCourseLongClick longClickListener;
-    private OnWeekChanged weekChangedListener;
+    private OnWeekSwipe swipeListener;
+    private OnWeekDrag dragListener;
     private OnEmptySlotClick emptyListener;
-    private OnZoomToToday zoomToTodayListener;
-    /** 空间缩放时联动放大整个周课表平面（含顶栏），未设置时退回缩放自身 */
-    private View zoomTarget = null;
-
-    private WeekSlice slicePrev = null;
-    private WeekSlice sliceCurr = new WeekSlice();
-    private WeekSlice sliceNext = null;
-    private int customJumpTarget = -1;
-
+    /** 预缓存当前周 7 天的课程与日期文字，避免 onDraw() 每帧重复解析日期分配对象 */
+    @SuppressWarnings("unchecked")
+    private final ArrayList<Store.Course>[] cachedDays = new ArrayList[7];
+    private final String[] cachedDateMd = new String[7];
+    private int cachedWeek = -1;
+    private final java.util.Calendar nowCal = java.util.Calendar.getInstance();
     private final ScaleGestureDetector scaleDetector;
     private boolean didScale = false;
-    private float zoomAcc = 1f;
-    private boolean zoomTriggered = false;
-    private int zoomFocusDay = 0;
-
-    private final OverScroller scroller;
-    private VelocityTracker velocityTracker;
-    /** 右侧 7 天长卷的水平滚动偏移（px）：< 0 向左拉出下周，> 0 向右拉出上周 */
-    private float swipeOffset = 0f;
-    private int pendingDelta = 0;
+    private float scaleRowAcc = 100f, scaleColAcc = 100f;
 
     private final Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     private final Paint dashPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rc = new RectF();
-    private final Calendar nowCal = Calendar.getInstance();
 
     private float leftW, headH, rowH, cellW;
-    private float ts = 1f, cs = 1f, hs = 1f;
+    private float ts = 1f;   // 左侧时间轴字号比例
+    private float cs = 1f;   // 课程卡片字号比例
+    private float hs = 1f;   // 表头（星期 / 月日）字号比例
 
+    /** 拖动偏移：内容坐标相对视口左上角 */
     private float offX = 0f, offY = 0f;
     private float maxOffX = 0f, maxOffY = 0f;
     private float downX, downY, lastX, lastY;
+    /** 屏幕坐标系起手点与时间：避免 translationX 改变本地 getX() 引发拖拽抖动 */
     private float downRawX, downRawY;
+    private long downAt = 0L;
     private boolean dragging = false;
+    /** 未横向放大时的跟手翻周状态 */
     private boolean swipingWeek = false;
-    private boolean longPressed = false;
     private long lastTapAt = 0L;
     private float lastTapX, lastTapY;
     private final float slop;
-    private final float flingMinVel;
 
     private int cText, cText2, cText3, cLine, cAccent, cBg;
+    /** 本周今日当前分钟数，用于给正在进行的课程块加光晕高亮 */
     private int liveNowMin = -1;
+    /** 双人课表共同空闲高亮层 */
+    private ArrayList<ScheduleCompare.FreeSlot> compareSlots = null;
 
+    /** 点按瞬间高光反馈：1 = 课程块高光，2 = 空白格 + 预览框 */
     private int flashMode = 0;
     private final RectF flashRect = new RectF();
     private float flashAlpha = 0f;
     private ValueAnimator flashAnim;
-
-    private final Runnable longPressRun = new Runnable() {
-        public void run() {
-            if (dragging || didScale || swipingWeek || longClickListener == null || S == null) return;
-            Store.Course hit = courseAt(downX + offX, downY + offY);
-            if (hit != null) {
-                longPressed = true;
-                Fx.haptic(WeekView.this);
-                longClickListener.onLongClick(hit, week);
-            }
-        }
-    };
 
     public WeekView(Context c) {
         super(c);
@@ -134,259 +103,113 @@ public class WeekView extends View {
         cText3 = Theme.c("#B8BFC8", "#6E747C");
         cLine = Theme.c("#EAEDF2", "#262B33");
         cAccent = Theme.accent();
-        cBg = Theme.bg();
+        cBg = Theme.bg();   // 与窗口背景同色：拖动时盖住漏过来的内容
         dashPaint.setStyle(Paint.Style.STROKE);
         dashPaint.setColor(cLine);
         dashPaint.setStrokeWidth(Math.max(1f, Ui.density * 0.6f));
         dashPaint.setPathEffect(new DashPathEffect(new float[]{Ui.dp(3.5f), Ui.dp(4.5f)}, 0f));
-
-        ViewConfiguration vc = ViewConfiguration.get(c);
-        slop = vc.getScaledTouchSlop();
-        flingMinVel = Ui.dp(240);
-        scroller = new OverScroller(c, Fx.EASE);
-
+        slop = ViewConfiguration.get(c).getScaledTouchSlop();
         scaleDetector = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override
             public boolean onScaleBegin(ScaleGestureDetector d) {
                 if (S == null) return false;
-                removeCallbacks(longPressRun);
-                View zt = zoomView();
-                zt.animate().cancel();
-                if (swipingWeek && swipeOffset != 0f) {
-                    swipeOffset = 0f;
-                    invalidate();
-                }
                 didScale = true;
                 dragging = false;
-                swipingWeek = false;
-                zoomAcc = 1f;
-                zoomTriggered = false;
-                zoomFocusDay = 0;
-                float fx = d.getFocusX();
-                float fy = d.getFocusY();
-                if (fx > leftW && cellW > 0f) {
-                    int day = (int) ((fx + offX - leftW) / cellW) + 1;
-                    if (day >= 1 && day <= 7) zoomFocusDay = day;
-                }
-                zt.setPivotX(zt == WeekView.this ? fx : (getLeft() + fx));
-                zt.setPivotY(zt == WeekView.this ? fy : (getTop() + fy));
+                scaleRowAcc = S.weekRowScale;
+                scaleColAcc = S.weekColScale;
                 return true;
             }
 
             @Override
             public boolean onScale(ScaleGestureDetector d) {
-                if (S == null || zoomTriggered) return true;
-                View zt = zoomView();
-                zoomAcc = Math.max(0.92f, Math.min(1.42f, zoomAcc * d.getScaleFactor()));
-                if (zoomAcc >= 1f) {
-                    float vis = 1f + (zoomAcc - 1f) * 0.65f;
-                    zt.setScaleX(vis);
-                    zt.setScaleY(vis);
-                    float progress = Math.min(1f, (zoomAcc - 1f) / 0.24f);
-                    zt.setAlpha(1f - progress * 0.30f);
-                    if (zoomAcc >= 1.22f && zoomToTodayListener != null) {
-                        zoomTriggered = true;
-                        Fx.haptic(WeekView.this);
-                        zoomToTodayListener.onZoomToToday(zoomFocusDay, week);
-                    }
-                } else {
-                    float vis = 1f - (1f - zoomAcc) * 0.16f;
-                    zt.setScaleX(vis);
-                    zt.setScaleY(vis);
-                    zt.setAlpha(1f);
+                if (S == null) return false;
+                float f = d.getScaleFactor();
+                scaleRowAcc = Math.max(100f, Math.min(250f, scaleRowAcc * f));
+                scaleColAcc = Math.max(100f, Math.min(250f, scaleColAcc * f));
+                int nr = Math.round(scaleRowAcc);
+                int nc = Math.round(scaleColAcc);
+                if (nr != S.weekRowScale || nc != S.weekColScale) {
+                    S.weekRowScale = nr;
+                    S.weekColScale = nc;
+                    clampOffsets();
+                    invalidate();
                 }
                 return true;
             }
 
             @Override
             public void onScaleEnd(ScaleGestureDetector d) {
-                if (zoomTriggered) return;
-                if (zoomAcc >= 1.13f && zoomToTodayListener != null) {
-                    zoomTriggered = true;
-                    Fx.haptic(WeekView.this);
-                    zoomToTodayListener.onZoomToToday(zoomFocusDay, week);
-                } else {
-                    zoomView().animate().scaleX(1f).scaleY(1f).alpha(1f)
-                            .setDuration(180L).setInterpolator(Fx.EASE).start();
-                }
+                if (S != null) S.save();
             }
         });
     }
 
-    private View zoomView() {
-        return zoomTarget != null ? zoomTarget : this;
+    public void setOnWeekSwipe(OnWeekSwipe l) {
+        this.swipeListener = l;
     }
 
-    public void setZoomTarget(View target) {
-        this.zoomTarget = target;
-    }
-
-    public void setOnWeekChanged(OnWeekChanged l) {
-        this.weekChangedListener = l;
-    }
-
-    public void setOnCourseLongClick(OnCourseLongClick l) {
-        this.longClickListener = l;
+    public void setOnWeekDrag(OnWeekDrag l) {
+        this.dragListener = l;
     }
 
     public void setOnEmptySlotClick(OnEmptySlotClick l) {
         this.emptyListener = l;
     }
 
-    public void setOnZoomToToday(OnZoomToToday l) {
-        this.zoomToTodayListener = l;
-    }
-
-    public void setCompareProfile(Store.ScheduleProfile p) {
-        this.compareProfile = p;
-        rebuildSlices();
+    /** 设置双人课表共同空闲高亮区间（传 null 关闭） */
+    public void setCompareFreeSlots(ArrayList<ScheduleCompare.FreeSlot> slots) {
+        this.compareSlots = slots;
         invalidate();
     }
 
     public void bind(Store s, int week, OnCourseClick l) {
         this.S = s;
-        if (s != null && (s.weekRowScale != 100 || s.weekColScale != 100)) {
-            s.weekRowScale = 100;
-            s.weekColScale = 100;
-        }
-        this.week = Math.max(1, Math.min(s.totalWeeks, week));
+        this.week = week;
         this.listener = l;
-        this.offX = 0f;
-        this.offY = 0f;
-        this.swipeOffset = 0f;
-        this.pendingDelta = 0;
-        this.customJumpTarget = -1;
-        this.zoomTriggered = false;
-        this.zoomAcc = 1f;
-        setScaleX(1f);
-        setScaleY(1f);
-        setAlpha(1f);
-        scroller.forceFinished(true);
-        rebuildSlices();
+        rebuildCache();
         invalidate();
     }
 
-    public void refreshData() {
-        rebuildSlices();
+    public void setWeek(int w) {
+        week = w;
+        rebuildCache();
         invalidate();
     }
 
-    /** 按钮点击或周次选择器平滑滑到指定周（与手势共用同一单画布 120Hz 引擎） */
-    public void animateToWeek(int targetWeek) {
+    private void rebuildCache() {
         if (S == null) return;
-        int clamped = Math.max(1, Math.min(S.totalWeeks, targetWeek));
-        finishScrollImmediately();
-        if (clamped == week) return;
-        float gridW = Math.max(1f, getWidth() - leftW);
-        if (gridW <= 10f) {
-            week = clamped;
-            rebuildSlices();
-            invalidate();
-            if (weekChangedListener != null) weekChangedListener.onChanged(week);
-            return;
+        java.util.Date now = new java.util.Date();
+        int today = S.weekOf(now);
+        todayDow = (today == week) ? Store.dayIndex(now) : 0;
+        for (int d = 1; d <= 7; d++) {
+            cachedDays[d - 1] = S.coursesOn(d, week);
+            cachedDateMd[d - 1] = Store.mdText(S.dateOf(week, d));
         }
-        int dir = clamped > week ? 1 : -1;
-        if (dir > 0) {
-            sliceNext = buildSlice(clamped);
-        } else {
-            slicePrev = buildSlice(clamped);
-        }
-        customJumpTarget = clamped;
-        pendingDelta = dir;
-        int targetX = dir > 0 ? -Math.round(gridW) : Math.round(gridW);
-        scroller.startScroll(0, 0, targetX, 0, 220);
-        postInvalidateOnAnimation();
+        cachedWeek = week;
     }
 
+    /** 回到一屏铺满 */
     public void resetZoom() {
         offX = 0f;
         offY = 0f;
         invalidate();
     }
 
-    private void rebuildSlices() {
-        if (S == null) return;
-        sliceCurr = buildSlice(week);
-        slicePrev = week > 1 ? buildSlice(week - 1) : null;
-        sliceNext = week < S.totalWeeks ? buildSlice(week + 1) : null;
-    }
-
-    private WeekSlice buildSlice(int wk) {
-        WeekSlice sl = new WeekSlice();
-        sl.week = wk;
-        Date now = new Date();
-        int todayWk = S.weekOf(now);
-        sl.todayDow = (todayWk == wk) ? Store.dayIndex(now) : 0;
-        for (int d = 1; d <= 7; d++) {
-            sl.days[d - 1] = S.coursesOn(d, wk);
-            sl.dateMd[d - 1] = Store.mdText(S.dateOf(wk, d));
-        }
-        if (compareProfile != null) {
-            sl.compareSlots = ScheduleCompare.findCommonFree(S, compareProfile, wk);
-        }
-        return sl;
-    }
-
-    @Override
-    public void computeScroll() {
-        if (scroller.computeScrollOffset()) {
-            swipeOffset = scroller.getCurrX();
-            postInvalidateOnAnimation();
-        } else if (pendingDelta != 0) {
-            commitWeekTurn();
-        }
-    }
-
-    private void finishScrollImmediately() {
-        if (!scroller.isFinished()) {
-            scroller.abortAnimation();
-        }
-        if (pendingDelta != 0) {
-            commitWeekTurn();
-        } else if (Math.abs(swipeOffset) > 0.5f) {
-            swipeOffset = 0f;
-            invalidate();
-        }
-    }
-
-    private void commitWeekTurn() {
-        int delta = pendingDelta;
-        pendingDelta = 0;
-        swipeOffset = 0f;
-        if (customJumpTarget >= 1 && customJumpTarget <= S.totalWeeks) {
-            week = customJumpTarget;
-            customJumpTarget = -1;
-            rebuildSlices();
-        } else if (delta > 0 && week < S.totalWeeks) {
-            week++;
-            slicePrev = sliceCurr;
-            sliceCurr = sliceNext != null ? sliceNext : buildSlice(week);
-            sliceNext = week < S.totalWeeks ? buildSlice(week + 1) : null;
-        } else if (delta < 0 && week > 1) {
-            week--;
-            sliceNext = sliceCurr;
-            sliceCurr = slicePrev != null ? slicePrev : buildSlice(week);
-            slicePrev = week > 1 ? buildSlice(week - 1) : null;
-        }
-        invalidate();
-        if (weekChangedListener != null) weekChangedListener.onChanged(week);
-    }
-
     @Override
     protected void onDraw(Canvas c) {
         if (S == null) return;
-        if (sliceCurr == null || sliceCurr.week != week) rebuildSlices();
+        if (cachedWeek != week) rebuildCache();
         float w = getWidth(), h = getHeight();
-        if (w <= 0 || h <= 0) return;
-
         ts = clampScale(S.weekTimeSize);
         cs = clampScale(S.weekCourseSize);
         hs = clampScale(S.weekHeadSize);
 
+        // 左列宽度随字号走，字号调大也不会把时间挤掉
         tp.setTypeface(Typeface.DEFAULT);
         tp.setTextSize(sp(7f * ts));
         leftW = Math.max(Ui.dp(34), tp.measureText("00:00") + Ui.dp(9));
 
+        // 表头高度随表头字号走，两行文字始终放得下
         float daySize = sp(10f * hs);
         float mdSize = sp(7.5f * hs);
         float gapH = Ui.dp(1);
@@ -405,65 +228,98 @@ public class WeekView extends View {
         float colPct = pct(S.weekColScale);
 
         int rows = S.rows();
-        float gridW = w - leftW;
-        cellW = gridW / 7f * colPct;
+        cellW = (w - leftW) / 7f * colPct;
         float fitRow = (h - headH) / (float) Math.max(1, rows);
         rowH = fitRow * rowPct;
         if (rowH < Ui.dp(32)) rowH = Ui.dp(32);
 
+        // 内容比屏幕大多少 → 允许拖动的范围
         float contentW = leftW + cellW * 7f;
         float contentH = headH + rowH * rows;
         maxOffX = Math.max(0f, contentW - w);
         maxOffY = Math.max(0f, contentH - h);
         clampOffsets();
 
-        nowCal.setTimeInMillis(System.currentTimeMillis());
-        liveNowMin = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE);
+        tp.setTypeface(Typeface.DEFAULT);
 
-        /* ---------- 1. 右侧 7 天表头（随长卷平滑平推，左列下方被裁切遮住） ---------- */
+        /* ---------- 1. 表头：横向跟着列走，纵向固定 ---------- */
         c.save();
-        c.clipRect(leftW, 0f, w, headH);
-        drawHeaderSlice(c, sliceCurr, swipeOffset - offX, dayBase, mdBase, daySize, mdSize);
-        if (swipeOffset < -0.5f && sliceNext != null) {
-            drawHeaderSlice(c, sliceNext, swipeOffset + gridW - offX, dayBase, mdBase, daySize, mdSize);
-        } else if (swipeOffset > 0.5f && slicePrev != null) {
-            drawHeaderSlice(c, slicePrev, swipeOffset - gridW - offX, dayBase, mdBase, daySize, mdSize);
+        c.clipRect(0f, 0f, w, headH);
+        c.translate(-offX, 0f);
+        if (todayDow >= 1) {
+            fp.setColor(Theme.soften(cAccent, Theme.dark() ? 0.14f : 0.06f));
+            float x0 = leftW + (todayDow - 1) * cellW;
+            c.drawRect(x0, 0f, x0 + cellW, headH, fp);
         }
+        tp.setTextAlign(Paint.Align.CENTER);
+        float headMaxW = cellW - Ui.dp(6);
+        for (int d = 1; d <= 7; d++) {
+            boolean isToday = d == todayDow;
+            float cx = leftW + (d - 1) * cellW + cellW / 2f;
+            drawFit(c, Store.DAY_NAME[d - 1], cx, dayBase, headMaxW, daySize,
+                    isToday ? cAccent : cText2, isToday);
+            drawFit(c, cachedDateMd[d - 1], cx, mdBase, headMaxW, mdSize,
+                    isToday ? cAccent : cText3, false);
+        }
+        tp.setTypeface(Typeface.DEFAULT);
         c.restore();
 
-        // 左上角留白盖板
+        // 左上角空格：盖掉横向滚动漏过来的表头字
         fp.setColor(cBg);
         c.drawRect(0f, 0f, leftW, headH, fp);
 
-        /* ---------- 2. 右侧 7 天课程区（单画布无缝拼接长卷，零残影） ---------- */
+        /* ---------- 2. 课程区（两轴都要能拖） ---------- */
         c.save();
         c.clipRect(leftW, headH, w, h);
+        c.translate(-offX, -offY);
 
-        // 水平参考虚线固定在课程视口中，纵向跟随滚动
-        c.save();
-        c.translate(0f, -offY);
+        if (todayDow >= 1) {
+            nowCal.setTimeInMillis(System.currentTimeMillis());
+            liveNowMin = nowCal.get(java.util.Calendar.HOUR_OF_DAY) * 60
+                    + nowCal.get(java.util.Calendar.MINUTE);
+            fp.setColor(Theme.soften(cAccent, Theme.dark() ? 0.10f : 0.05f));
+            float x0 = leftW + (todayDow - 1) * cellW;
+            c.drawRect(x0, headH, x0 + cellW, headH + rowH * rows, fp);
+        } else {
+            liveNowMin = -1;
+        }
+
+        // 无框呼吸感：极淡虚线参考线替代生硬实线网格
         dashPaint.setColor(cLine);
         for (int i = 0; i <= rows; i++) {
             float y = headH + i * rowH;
-            c.drawLine(leftW, y, w, y, dashPaint);
+            c.drawLine(leftW, y, leftW + cellW * 7f, y, dashPaint);
+        }
+
+        // 双人共同空闲高亮底块
+        if (compareSlots != null && !compareSlots.isEmpty()) {
+            drawCompareSlots(c);
+        }
+
+        for (int d = 1; d <= 7; d++) {
+            ArrayList<Store.Course> active = cachedDays[d - 1];
+            if (active == null) continue;
+            if (S.showGhostCourses) {
+                drawGhostDay(c, active, d);
+            }
+            drawDay(c, active, d);
+        }
+
+        // 本周今日列的实时当前时刻线
+        if (todayDow >= 1) {
+            drawNowLine(c, rows);
+        }
+
+        // 点按反馈高光 / 空白格「+」预览框
+        if (flashMode != 0 && flashAlpha > 0.01f) {
+            drawTapFlash(c);
         }
         c.restore();
 
-        drawGridSlice(c, sliceCurr, swipeOffset - offX, -offY, rows, true);
-        if (swipeOffset < -0.5f && sliceNext != null) {
-            drawGridSlice(c, sliceNext, swipeOffset + gridW - offX, -offY, rows, false);
-        } else if (swipeOffset > 0.5f && slicePrev != null) {
-            drawGridSlice(c, slicePrev, swipeOffset - gridW - offX, -offY, rows, false);
-        }
-        c.restore();
-
-        /* ---------- 3. 左侧固定时间列（翻周时纹丝不动） ---------- */
+        /* ---------- 3. 左侧时间列：纵向跟着走，横向固定 ---------- */
         c.save();
         c.clipRect(0f, headH, leftW, h);
         c.translate(0f, -offY);
-
-        fp.setColor(cBg);
-        c.drawRect(0f, headH, leftW, headH + rowH * rows + Ui.dp(4), fp);
 
         dashPaint.setColor(cLine);
         for (int i = 0; i <= rows; i++) {
@@ -497,62 +353,6 @@ public class WeekView extends View {
         c.restore();
     }
 
-    private void drawHeaderSlice(Canvas c, WeekSlice sl, float tx,
-                                 float dayBase, float mdBase, float daySize, float mdSize) {
-        c.save();
-        c.translate(tx, 0f);
-        if (sl.todayDow >= 1) {
-            fp.setColor(Theme.soften(cAccent, Theme.dark() ? 0.14f : 0.06f));
-            float x0 = leftW + (sl.todayDow - 1) * cellW;
-            c.drawRect(x0, 0f, x0 + cellW, headH, fp);
-        }
-        tp.setTextAlign(Paint.Align.CENTER);
-        float headMaxW = cellW - Ui.dp(6);
-        for (int d = 1; d <= 7; d++) {
-            boolean isToday = d == sl.todayDow;
-            float cx = leftW + (d - 1) * cellW + cellW / 2f;
-            drawFit(c, Store.DAY_NAME[d - 1], cx, dayBase, headMaxW, daySize,
-                    isToday ? cAccent : cText2, isToday);
-            drawFit(c, sl.dateMd[d - 1], cx, mdBase, headMaxW, mdSize,
-                    isToday ? cAccent : cText3, false);
-        }
-        tp.setTypeface(Typeface.DEFAULT);
-        c.restore();
-    }
-
-    private void drawGridSlice(Canvas c, WeekSlice sl, float tx, float ty, int rows, boolean isCurrent) {
-        c.save();
-        c.translate(tx, ty);
-
-        if (sl.todayDow >= 1) {
-            fp.setColor(Theme.soften(cAccent, Theme.dark() ? 0.10f : 0.05f));
-            float x0 = leftW + (sl.todayDow - 1) * cellW;
-            c.drawRect(x0, headH, x0 + cellW, headH + rowH * rows, fp);
-        }
-
-        if (sl.compareSlots != null && !sl.compareSlots.isEmpty()) {
-            drawCompareSlots(c, sl.compareSlots);
-        }
-
-        for (int d = 1; d <= 7; d++) {
-            ArrayList<Store.Course> active = sl.days[d - 1];
-            if (active == null) continue;
-            if (S.showGhostCourses) {
-                drawGhostDay(c, active, d, sl.week);
-            }
-            drawDay(c, active, d, sl);
-        }
-
-        if (sl.todayDow >= 1) {
-            drawNowLine(c, rows, sl.todayDow);
-        }
-
-        if (isCurrent && flashMode != 0 && flashAlpha > 0.01f) {
-            drawTapFlash(c);
-        }
-        c.restore();
-    }
-
     private void clampOffsets() {
         if (offX < 0f) offX = 0f;
         if (offX > maxOffX) offX = maxOffX;
@@ -560,6 +360,7 @@ public class WeekView extends View {
         if (offY > maxOffY) offY = maxOffY;
     }
 
+    /** 居中画一行表头字；宽度不够就把这一行的字号等比缩小 */
     private void drawFit(Canvas c, String s, float cx, float baseY, float maxW,
                          float size, int color, boolean bold) {
         if (s == null || s.length() == 0) return;
@@ -568,7 +369,8 @@ public class WeekView extends View {
         tp.setTextSize(size);
         float tw = tp.measureText(s);
         if (tw > maxW && tw > 0) {
-            float k = Math.max(0.55f, maxW / tw);
+            float k = maxW / tw;
+            if (k < 0.55f) k = 0.55f;
             tp.setTextSize(size * k);
         }
         c.drawText(s, cx, baseY, tp);
@@ -576,27 +378,39 @@ public class WeekView extends View {
 
     private static float clampScale(int pct) {
         if (pct <= 0) return 1f;
-        return Math.max(0.6f, Math.min(2f, pct / 100f));
+        float v = pct / 100f;
+        if (v < 0.6f) v = 0.6f;
+        if (v > 2f) v = 2f;
+        return v;
     }
 
+    /** 格子长宽倍数：100% = 一屏铺满，只放大不缩小，封顶 250% */
     private static float pct(int p) {
         float v = (p <= 0 ? 100 : p) / 100f;
-        return Math.max(1f, Math.min(2.5f, v));
+        if (v < 1f) v = 1f;
+        if (v > 2.5f) v = 2.5f;
+        return v;
     }
 
-    private void drawDay(Canvas c, ArrayList<Store.Course> list, int day, WeekSlice sl) {
+    /**
+     * 一天里的课排成一列画会互相盖住（同一格有两门课时文字糊成一团）。
+     * 这里按「时间是否相交」把课分到并列的几栏里，相交的并排显示。
+     */
+    private void drawDay(Canvas c, ArrayList<Store.Course> list, int day) {
         int n = list.size();
         if (n == 0) return;
+
         int[] col = new int[n];
         ArrayList<Integer> colEnd = new ArrayList<Integer>();
         for (int i = 0; i < n; i++) {
             Store.Course co = list.get(i);
             int k = 0;
             while (k < colEnd.size() && colEnd.get(k) >= co.from) k++;
-            if (k == colEnd.size()) colEnd.add(0);
-            colEnd.set(k, co.to);
+            if (k == colEnd.size()) colEnd.add(Integer.valueOf(0));
+            colEnd.set(k, Integer.valueOf(co.to));
             col[i] = k;
         }
+
         for (int i = 0; i < n; i++) {
             Store.Course a = list.get(i);
             int maxCol = col[i];
@@ -604,37 +418,29 @@ public class WeekView extends View {
                 Store.Course b = list.get(j);
                 if (b.from <= a.to && b.to >= a.from) maxCol = Math.max(maxCol, col[j]);
             }
-            drawBlock(c, a, day, col[i], maxCol + 1, sl);
+            drawBlock(c, a, day, col[i], maxCol + 1);
         }
     }
 
-    private void drawBlock(Canvas c, Store.Course co, int day, int colIdx, int colCount, WeekSlice sl) {
+    private void drawBlock(Canvas c, Store.Course co, int day, int colIdx, int colCount) {
         float cellL = leftW + (day - 1) * cellW + Ui.dp(1.5f);
         float cellR = leftW + day * cellW - Ui.dp(1.5f);
-        float gap = Math.min(Ui.dp(1.5f), Math.max(1f, cellW * 0.08f));
-        float bw = Math.max(Ui.dp(8), (cellR - cellL - gap * (colCount - 1)) / colCount);
+        float gap = Ui.dp(1.5f);
+        if (gap > cellW * 0.08f) gap = Math.max(1f, cellW * 0.08f);
+        float bw = (cellR - cellL - gap * (colCount - 1)) / colCount;
+        if (bw < Ui.dp(8)) bw = Ui.dp(8);
         float x0 = cellL + colIdx * (bw + gap);
         float x1 = Math.min(cellR, x0 + bw);
         float y0 = headH + (co.from - 1) * rowH + Ui.dp(2);
         float y1 = headH + co.to * rowH - Ui.dp(2);
         if (y1 <= y0) return;
 
-        Store.CoursePatch patch = S.patchOf(co.id, sl.week);
-        boolean cancelled = patch != null && patch.cancelled;
-        boolean hasNoteOrRoom = patch != null && (patch.note.length() > 0 || patch.room.length() > 0);
-        String effRoom = S.effectiveRoom(co, sl.week);
-
-        int baseCol;
-        try {
-            baseCol = Color.parseColor(co.color);
-        } catch (Throwable t) {
-            baseCol = 0xFF3B6FE0;
-        }
-        int col = cancelled ? Theme.c("#9AA0A8", "#5E646E") : Theme.course(baseCol);
-        boolean isLive = !cancelled && (day == sl.todayDow && liveNowMin >= 0
+        int col = Theme.course(Color.parseColor(co.color));
+        boolean isLive = (day == todayDow && liveNowMin >= 0
                 && liveNowMin >= S.startMin(co) && liveNowMin < S.endMin(co));
         float radius = Ui.dp(9);
 
+        // 正在上的课：外圈柔和光晕 + 更鲜明的实色描边，一眼聚焦
         if (isLive) {
             rc.set(x0 - Ui.dp(1.2f), y0 - Ui.dp(1.2f), x1 + Ui.dp(1.2f), y1 + Ui.dp(1.2f));
             fp.setStyle(Paint.Style.FILL);
@@ -643,12 +449,14 @@ public class WeekView extends View {
         }
 
         rc.set(x0, y0, x1, y1);
+        // 深色底上同样的透明度更看不清，块面稍微补一点
         fp.setStyle(Paint.Style.FILL);
-        int fillAlpha = cancelled ? (Theme.dark() ? 26 : 20)
-                : (isLive ? (Theme.dark() ? 76 : 48) : (Theme.dark() ? 46 : 30));
-        fp.setColor(Color.argb(fillAlpha, Color.red(col), Color.green(col), Color.blue(col)));
+        int fillAlpha = isLive ? (Theme.dark() ? 76 : 48) : (Theme.dark() ? 46 : 30);
+        fp.setColor(Color.argb(fillAlpha,
+                Color.red(col), Color.green(col), Color.blue(col)));
         c.drawRoundRect(rc, radius, radius, fp);
 
+        // 极淡同色描边，正在上的课加粗强调
         fp.setStyle(Paint.Style.STROKE);
         fp.setStrokeWidth(isLive ? Ui.dp(1.6f) : Math.max(1f, Ui.density * 0.75f));
         fp.setColor(Color.argb(isLive ? (Theme.dark() ? 225 : 200) : (Theme.dark() ? 88 : 56),
@@ -656,45 +464,46 @@ public class WeekView extends View {
         c.drawRoundRect(rc, radius, radius, fp);
         fp.setStyle(Paint.Style.FILL);
 
-        // 左侧圆角色条
+        // 左侧圆角高光色条
         rc.set(x0 + Ui.dp(0.8f), y0 + Ui.dp(4), x0 + Ui.dp(3.4f), y1 - Ui.dp(4));
         fp.setColor(col);
         c.drawRoundRect(rc, Ui.dp(2), Ui.dp(2), fp);
 
-        // 右上角临时便签/换教室提示橙点
-        if (hasNoteOrRoom && !cancelled) {
-            fp.setColor(Theme.c("#E07B39", "#F5A664"));
-            c.drawCircle(x1 - Ui.dp(5), y0 + Ui.dp(5.5f), Ui.dp(2.6f), fp);
-        }
-
+        // 课程名（行数按可用高度定，字号由用户设定）
+        tp.setColor(cText);
         tp.setTextAlign(Paint.Align.LEFT);
         tp.setTypeface(Typeface.DEFAULT_BOLD);
         tp.setTextSize(sp(9.5f * cs));
-        if (cancelled) tp.setFlags(tp.getFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
         float nameLine = tp.getTextSize() * 1.18f;
 
         float padT = Ui.dp(2.5f);
         float tx = x0 + Ui.dp(5);
-        float maxW = Math.max(Ui.dp(12), (x1 - x0) - Ui.dp(9));
+        float maxW = (x1 - x0) - Ui.dp(9);
+        if (maxW < Ui.dp(12)) maxW = Ui.dp(12);
 
+        tp.setTextSize(sp(8f * cs));
         float roomSize = sp(8f * cs);
         float roomLine = roomSize * 1.18f;
-        String subText = cancelled ? "本周停课" : effRoom;
-        boolean hasSub = subText != null && subText.length() > 0;
+        boolean hasRoom = co.room != null && co.room.length() > 0;
 
         float avail = (y1 - y0) - padT * 2;
-        int maxName = Math.max(1, Math.min(6, (int) (avail / nameLine)));
-        if (hasSub && maxName > 1) {
+        int maxName = (int) (avail / nameLine);
+        if (maxName < 1) maxName = 1;
+        if (hasRoom && maxName > 1) {
+            // 给教室留至少一行
             while (maxName > 1 && avail - (maxName - 1) * nameLine < roomLine) maxName--;
         }
+        if (maxName > 6) maxName = 6;
 
-        tp.setColor(cancelled ? cText3 : cText);
+        tp.setTypeface(Typeface.DEFAULT_BOLD);
+        tp.setTextSize(sp(9.5f * cs));
+        tp.setColor(cText);
         float base = y0 + padT + tp.getTextSize() * 0.92f;
         int lines = drawWrap(c, co.name, tx, base, maxW, nameLine, maxName, tp);
-        tp.setFlags(tp.getFlags() & ~Paint.STRIKE_THRU_TEXT_FLAG);
         tp.setTypeface(Typeface.DEFAULT);
 
-        if (!hasSub) return;
+        // 教室：换行显示，空间不够就逐步缩小字号，尽量把名字完整放出来
+        if (!hasRoom) return;
         float used = lines * nameLine;
         float remain = avail - used;
         if (remain < sp(6f * cs)) return;
@@ -706,16 +515,17 @@ public class WeekView extends View {
             tp.setTextSize(sp(rs));
             roomLine = tp.getTextSize() * 1.18f;
             canLines = (int) (remain / roomLine);
-            needLines = wrapCount(subText, maxW, tp);
+            needLines = wrapCount(co.room, maxW, tp);
             if (canLines >= needLines || rs <= 6f * cs + 0.05f) break;
             rs -= 0.4f;
         }
         if (canLines < 1) return;
-        tp.setColor(cancelled ? Theme.c("#B4BAC2", "#5E646E") : Theme.c("#7A818A", "#9AA0A8"));
-        drawWrap(c, subText, tx, base + used + tp.getTextSize() * 0.9f,
+        tp.setColor(Theme.c("#7A818A", "#9AA0A8"));
+        drawWrap(c, co.room, tx, base + used + tp.getTextSize() * 0.9f,
                 maxW, roomLine, Math.min(canLines, 3), tp);
     }
 
+    /** 需要几行才放得下 */
     private int wrapCount(String s, float maxW, Paint p) {
         if (s == null || s.length() == 0) return 0;
         int n = 0, start = 0;
@@ -727,6 +537,11 @@ public class WeekView extends View {
         return n;
     }
 
+    /**
+     * 这一行最多能放到第几个字符。
+     * 教室名优先在「-」前面断（「外语楼-105」断成「外语楼」/「-105」），
+     * 否则窄格子会把楼号拆成「外语楼-10」+「5」，看着像丢了个字。
+     */
     private int breakAt(String s, int start, float maxW, Paint p) {
         int end = start + 1;
         while (end < s.length() && p.measureText(s.substring(start, end + 1)) <= maxW) end++;
@@ -736,6 +551,7 @@ public class WeekView extends View {
         return end;
     }
 
+    /** 剩下的是不是纯数字（楼号 105 / 302 这种） */
     private boolean onlyDigits(String s) {
         if (s == null || s.length() == 0) return false;
         for (int i = 0; i < s.length(); i++) {
@@ -746,7 +562,8 @@ public class WeekView extends View {
 
     private int drawWrap(Canvas c, String s, float x, float y, float maxW, float lineH, int maxLines, Paint p) {
         if (s == null) s = "";
-        int n = 0, start = 0;
+        int n = 0;
+        int start = 0;
         while (start < s.length() && n < maxLines) {
             int end = breakAt(s, start, maxW, p);
             String line = s.substring(start, end);
@@ -778,59 +595,44 @@ public class WeekView extends View {
         if (S == null) return false;
         scaleDetector.onTouchEvent(e);
         if (scaleDetector.isInProgress() || e.getPointerCount() > 1) {
-            removeCallbacks(longPressRun);
-            didScale = true;
             dragging = false;
-            swipingWeek = false;
             return true;
         }
-
-        if (velocityTracker == null) velocityTracker = VelocityTracker.obtain();
-        // 用屏幕绝对坐标写入 VelocityTracker，完全避免视图位置干扰
-        MotionEvent rawEv = MotionEvent.obtain(e);
-        rawEv.setLocation(e.getRawX(), e.getRawY());
-        velocityTracker.addMovement(rawEv);
-        rawEv.recycle();
-
-        float gridW = Math.max(1f, getWidth() - leftW);
-
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                finishScrollImmediately();
+                animate().cancel();
                 downX = lastX = e.getX();
                 downY = lastY = e.getY();
                 downRawX = e.getRawX();
                 downRawY = e.getRawY();
+                downAt = System.currentTimeMillis();
                 dragging = false;
                 swipingWeek = false;
                 didScale = false;
-                longPressed = false;
-                removeCallbacks(longPressRun);
-                if (longClickListener != null) {
-                    postDelayed(longPressRun, ViewConfiguration.getLongPressTimeout());
-                }
                 return true;
-
             case MotionEvent.ACTION_MOVE:
-                if (didScale || longPressed) return true;
+                if (didScale) return true;
                 float rawDx = e.getRawX() - downRawX;
                 float rawDy = e.getRawY() - downRawY;
                 if (!dragging && (Math.abs(rawDx) > slop || Math.abs(rawDy) > slop)) {
-                    removeCallbacks(longPressRun);
                     dragging = true;
                     lastX = e.getX();
                     lastY = e.getY();
-                    if (maxOffX <= 2f && Math.abs(rawDx) > Math.abs(rawDy) * 1.05f) {
+                    if (swipeListener != null && maxOffX <= 2f
+                            && Math.abs(rawDx) > Math.abs(rawDy) * 1.05f) {
                         swipingWeek = true;
                     }
                     return true;
                 }
                 if (swipingWeek) {
                     boolean atEdge = (rawDx > 0f && week <= 1) || (rawDx < 0f && week >= S.totalWeeks);
-                    swipeOffset = atEdge
-                            ? (rawDx * 0.24f)
-                            : Math.max(-gridW, Math.min(gridW, rawDx));
-                    invalidate();
+                    float tx = atEdge ? (rawDx * 0.22f) : (rawDx * 0.82f);
+                    float maxDrag = Math.max(Ui.dp(120), getWidth() * 0.45f);
+                    if (tx > maxDrag) tx = maxDrag;
+                    if (tx < -maxDrag) tx = -maxDrag;
+                    setTranslationX(tx);
+                    float fade = Math.min(0.20f, Math.abs(tx) / Math.max(1f, getWidth()));
+                    setAlpha(1f - fade);
                     return true;
                 }
                 if (dragging && (maxOffX > 1f || maxOffY > 1f)) {
@@ -842,73 +644,55 @@ public class WeekView extends View {
                     invalidate();
                 }
                 return true;
-
             case MotionEvent.ACTION_UP:
-                removeCallbacks(longPressRun);
-                if (didScale || longPressed) {
+                if (didScale) {
                     didScale = false;
-                    longPressed = false;
-                    recycleVelocity();
                     return true;
                 }
                 if (swipingWeek) {
-                    velocityTracker.computeCurrentVelocity(1000);
-                    float vx = velocityTracker.getXVelocity();
-                    recycleVelocity();
-                    float threshold = Math.min(Ui.dp(48), gridW * 0.16f);
-                    boolean next = (swipeOffset <= -threshold || (swipeOffset < -Ui.dp(14) && vx <= -flingMinVel))
-                            && week < S.totalWeeks;
-                    boolean prev = (swipeOffset >= threshold || (swipeOffset > Ui.dp(14) && vx >= flingMinVel))
-                            && week > 1;
-                    pendingDelta = next ? 1 : (prev ? -1 : 0);
-                    customJumpTarget = -1;
-                    float targetX = pendingDelta > 0 ? -gridW : (pendingDelta < 0 ? gridW : 0f);
-                    float remain = Math.abs(targetX - swipeOffset);
-                    float speedPxMs = Math.max(1.2f, Math.abs(vx) / 1000f);
-                    int dur = Math.max(140, Math.min(240, Math.round(remain / speedPxMs)));
-                    if (pendingDelta != 0) Fx.haptic(this);
-                    scroller.startScroll(Math.round(swipeOffset), 0,
-                            Math.round(targetX - swipeOffset), 0, dur);
-                    postInvalidateOnAnimation();
+                    float dx = e.getRawX() - downRawX;
+                    long dt = Math.max(1L, System.currentTimeMillis() - downAt);
+                    float vx = Math.abs(dx) / dt; // px / ms
+                    boolean triggered = Math.abs(dx) >= Ui.dp(44)
+                            || (Math.abs(dx) >= Ui.dp(22) && vx >= 0.40f);
+                    boolean canPrev = triggered && dx > 0f && week > 1;
+                    boolean canNext = triggered && dx < 0f && week < S.totalWeeks;
                     swipingWeek = false;
                     dragging = false;
+                    if (swipeListener != null && (canPrev || canNext)) {
+                        Fx.haptic(this);
+                        swipeListener.onSwipe(canNext ? 1 : -1);
+                    } else {
+                        springBack();
+                    }
                     return true;
                 }
-                recycleVelocity();
                 if (dragging) {
+                    float dx = e.getRawX() - downRawX;
+                    float dy = e.getRawY() - downRawY;
+                    if (swipeListener != null && maxOffX <= 2f
+                            && Math.abs(dx) >= Ui.dp(44)
+                            && Math.abs(dx) > Math.abs(dy) * 1.2f) {
+                        boolean canPrev = dx > 0f && week > 1;
+                        boolean canNext = dx < 0f && week < S.totalWeeks;
+                        if (canPrev || canNext) {
+                            Fx.haptic(this);
+                            swipeListener.onSwipe(canNext ? 1 : -1);
+                        }
+                    }
                     dragging = false;
                 } else {
                     onTap(e.getX(), e.getY());
                 }
                 return true;
-
             case MotionEvent.ACTION_CANCEL:
-                removeCallbacks(longPressRun);
-                recycleVelocity();
-                if (swipingWeek) {
-                    pendingDelta = 0;
-                    scroller.startScroll(Math.round(swipeOffset), 0, -Math.round(swipeOffset), 0, 180);
-                    postInvalidateOnAnimation();
-                }
-                View zt = zoomView();
-                if (!zoomTriggered && (zt.getScaleX() != 1f || zt.getAlpha() != 1f)) {
-                    zt.animate().scaleX(1f).scaleY(1f).alpha(1f)
-                            .setDuration(180L).setInterpolator(Fx.EASE).start();
-                }
+                if (swipingWeek) springBack();
                 swipingWeek = false;
                 dragging = false;
                 didScale = false;
-                longPressed = false;
                 return true;
         }
         return true;
-    }
-
-    private void recycleVelocity() {
-        if (velocityTracker != null) {
-            velocityTracker.recycle();
-            velocityTracker = null;
-        }
     }
 
     private void onTap(float x, float y) {
@@ -920,6 +704,7 @@ public class WeekView extends View {
         lastTapX = x;
         lastTapY = y;
         if (dbl) {
+            // 双击：放大过的格子回到一屏铺满
             lastTapAt = 0L;
             if (S.weekRowScale != 100 || S.weekColScale != 100) {
                 Fx.haptic(this);
@@ -935,36 +720,26 @@ public class WeekView extends View {
         clickAt(x + offX, y + offY);
     }
 
-    private Store.Course courseAt(float cx, float cy) {
-        if (cx <= leftW || cy <= headH || sliceCurr == null) return null;
-        int day = (int) ((cx - leftW) / cellW) + 1;
-        int row = (int) ((cy - headH) / rowH) + 1;
-        if (day < 1 || day > 7) return null;
-        ArrayList<Store.Course> list = sliceCurr.days[day - 1];
-        if (list == null) return null;
-        for (int i = 0; i < list.size(); i++) {
-            Store.Course co = list.get(i);
-            if (row >= co.from && row <= co.to) return co;
-        }
-        return null;
-    }
-
+    /** 视口坐标 → 内容坐标，再判断点在哪节课上 */
     private void clickAt(float cx, float cy) {
         if (listener == null) return;
-        if (cx <= leftW || cy <= headH) return;
+        if (cx <= leftW || cy <= headH) return;     // 表头 / 时间列不响应
         int day = (int) ((cx - leftW) / cellW) + 1;
         int row = (int) ((cy - headH) / rowH) + 1;
         if (day < 1 || day > 7) return;
-        Store.Course co = courseAt(cx, cy);
-        if (co != null) {
-            Fx.haptic(this);
-            triggerFlash(1,
-                    leftW + (day - 1) * cellW + Ui.dp(1.5f),
-                    headH + (co.from - 1) * rowH + Ui.dp(2),
-                    leftW + day * cellW - Ui.dp(1.5f),
-                    headH + co.to * rowH - Ui.dp(2));
-            listener.onClick(co);
-            return;
+        ArrayList<Store.Course> list = S.coursesOn(day, week);
+        for (int i = 0; i < list.size(); i++) {
+            Store.Course co = list.get(i);
+            if (row >= co.from && row <= co.to) {
+                Fx.haptic(this);
+                triggerFlash(1,
+                        leftW + (day - 1) * cellW + Ui.dp(1.5f),
+                        headH + (co.from - 1) * rowH + Ui.dp(2),
+                        leftW + day * cellW - Ui.dp(1.5f),
+                        headH + co.to * rowH - Ui.dp(2));
+                listener.onClick(co);
+                return;
+            }
         }
         int rows = S.rows();
         if (emptyListener != null && row >= 1 && row <= rows) {
@@ -984,7 +759,7 @@ public class WeekView extends View {
         flashRect.set(l, t, r, b);
         flashAlpha = 1f;
         flashAnim = ValueAnimator.ofFloat(1f, 0f);
-        flashAnim.setDuration(220L);
+        flashAnim.setDuration(240L);
         flashAnim.setInterpolator(Fx.EASE);
         flashAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             public void onAnimationUpdate(ValueAnimator an) {
@@ -1011,6 +786,7 @@ public class WeekView extends View {
             fp.setColor(Theme.soften(cAccent, 0.7f * flashAlpha));
             c.drawRoundRect(flashRect, rad, rad, fp);
             fp.setStyle(Paint.Style.FILL);
+            // 居中柔和「+」号
             tp.setTextAlign(Paint.Align.CENTER);
             tp.setTypeface(Typeface.DEFAULT_BOLD);
             tp.setTextSize(sp(14f));
@@ -1022,12 +798,22 @@ public class WeekView extends View {
         }
     }
 
-    private void drawCompareSlots(Canvas c, ArrayList<ScheduleCompare.FreeSlot> slots) {
+    private void springBack() {
+        animate().cancel();
+        animate().translationX(0f).alpha(1f)
+                .setDuration(220L)
+                .setInterpolator(Fx.EASE)
+                .withLayer()
+                .start();
+    }
+
+    /** 双人课表共同空闲高亮块（浅青绿柔光卡片 + 轻描边） */
+    private void drawCompareSlots(Canvas c) {
         int fill = Theme.c("#1C1D8F6E", "#283DD6A8");
         int stroke = Theme.c("#6B1D8F6E", "#753DD6A8");
         int textCol = Theme.c("#167358", "#6BE0BE");
-        for (int i = 0; i < slots.size(); i++) {
-            ScheduleCompare.FreeSlot slot = slots.get(i);
+        for (int i = 0; i < compareSlots.size(); i++) {
+            ScheduleCompare.FreeSlot slot = compareSlots.get(i);
             if (slot.day < 1 || slot.day > 7) continue;
             float x0 = leftW + (slot.day - 1) * cellW + Ui.dp(2);
             float x1 = leftW + slot.day * cellW - Ui.dp(2);
@@ -1059,10 +845,11 @@ public class WeekView extends View {
         }
     }
 
-    private void drawGhostDay(Canvas c, ArrayList<Store.Course> active, int day, int wk) {
+    /** 浅灰绘制非本周课程（跳过已被本周课程占用的格子，方便查看整学期空档） */
+    private void drawGhostDay(Canvas c, ArrayList<Store.Course> active, int day) {
         for (int i = 0; i < S.courses.size(); i++) {
             Store.Course co = S.courses.get(i);
-            if (co.day != day || co.hasWeek(wk)) continue;
+            if (co.day != day || co.hasWeek(week)) continue;
             boolean clash = false;
             for (int k = 0; k < active.size(); k++) {
                 Store.Course a = active.get(k);
@@ -1097,12 +884,12 @@ public class WeekView extends View {
             tp.setColor(Theme.c("#9AA0A8", "#5E646E"));
             tp.setTextSize(sp(7.8f * cs));
             drawWrap(c, "[非本周] " + co.name, x0 + padH, y0 + Ui.dp(4) + tp.getTextSize(),
-                    maxW, tp.getTextSize() * 1.2f,
-                    Math.max(1, (int) ((y1 - y0 - Ui.dp(8)) / (tp.getTextSize() * 1.25f))), tp);
+                    maxW, tp.getTextSize() * 1.2f, Math.max(1, (int) ((y1 - y0 - Ui.dp(8)) / (tp.getTextSize() * 1.25f))), tp);
         }
     }
 
-    private void drawNowLine(Canvas c, int rows, int todayDow) {
+    /** 在本周今日列画出当前实时时刻红线与左侧圆点 */
+    private void drawNowLine(Canvas c, int rows) {
         if (S.ps == null || S.pe == null || S.ps.length == 0 || S.pe.length == 0) return;
         int nowMin = liveNowMin;
         if (nowMin < 0) return;

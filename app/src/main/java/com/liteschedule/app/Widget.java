@@ -105,7 +105,6 @@ public class Widget {
         Store.Course live = null, next = null, afterLive = null;
         for (int i = 0; i < list.size(); i++) {
             Store.Course c = list.get(i);
-            if (s.isCancelled(c, w)) continue;
             int a = s.startMin(c), b = s.endMin(c);
             boolean isLive = nowMin >= a && nowMin < b;
             boolean isEnded = nowMin >= b;
@@ -126,7 +125,7 @@ public class Widget {
             st.live = true;
             st.accent = indexOf(live.color);
             st.courseName = live.name;
-            st.room = s.effectiveRoom(live, w).trim();
+            st.room = live.room == null ? "" : live.room.trim();
             st.periodText = Store.periodText(live);
             st.startClock = clockAt(s.ps, live.from - 1);
             st.endClock = clockAt(s.pe, live.to - 1);
@@ -138,7 +137,7 @@ public class Widget {
             st.ringSub = rem < 60 ? "分钟" : "剩余";
             st.ringCompact = rem < 60 ? (rem + "m") : (rem / 60 + "h");
             if (afterLive != null) {
-                String ar = s.effectiveRoom(afterLive, w).trim();
+                String ar = afterLive.room == null ? "" : afterLive.room.trim();
                 st.next = "下节  " + clockAt(s.ps, afterLive.from - 1) + " " + afterLive.name
                         + (ar.length() > 0 ? (" · " + ar) : "");
             } else {
@@ -149,7 +148,7 @@ public class Widget {
             st.rush = gap <= 30;
             st.accent = indexOf(next.color);
             st.courseName = next.name;
-            st.room = s.effectiveRoom(next, w).trim();
+            st.room = next.room == null ? "" : next.room.trim();
             st.periodText = Store.periodText(next);
             st.startClock = clockAt(s.ps, next.from - 1);
             st.endClock = clockAt(s.pe, next.to - 1);
@@ -536,7 +535,6 @@ public class Widget {
         Store.Course live = null, next = null;
         for (int i = 0; i < list.size(); i++) {
             Store.Course c = list.get(i);
-            if (s.isCancelled(c, w)) continue;
             int a = s.startMin(c), b = s.endMin(c);
             if (live == null && nowMin >= a && nowMin < b) live = c;
             if (next == null && nowMin < a) next = c;
