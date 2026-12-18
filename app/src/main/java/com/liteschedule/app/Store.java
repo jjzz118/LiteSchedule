@@ -14,6 +14,11 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 课表数据层：本地存储 + 周次计算。
@@ -665,14 +670,33 @@ public class Store {
 
     /* ---------------- 日期工具 ---------------- */
 
+    private static final ThreadLocal<SimpleDateFormat> FMT_YMD = new ThreadLocal<SimpleDateFormat>() {
+        @Override
+        protected SimpleDateFormat initialValue() {
+            return new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        }
+    };
+
+    private static volatile String cachedTermKey = null;
+    private static volatile long cachedTermMidnightMs = 0L;
+
+    private static long termMidnightMs(String ts) {
+        if (ts == null || ts.length() < 8) return startOfDay(new Date()).getTimeInMillis();
+        if (ts.equals(cachedTermKey)) return cachedTermMidnightMs;
+        long ms = startOfDay(parseDate(ts)).getTimeInMillis();
+        cachedTermMidnightMs = ms;
+        cachedTermKey = ts;
+        return ms;
+    }
+
     public static String fmt(Date d) {
-        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(d);
+        return FMT_YMD.get().format(d);
     }
 
     public static Date parseDate(String s) {
         try {
             if (s == null || s.length() < 8) return new Date();
-            return new SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(s);
+            return FMT_YMD.get().parse(s);
         } catch (Exception e) {
             return new Date();
         }
@@ -707,9 +731,9 @@ public class Store {
     }
 
     public int weekOf(Date d) {
-        Calendar m = startOfDay(parseDate(termStart));
+        long mMs = termMidnightMs(termStart);
         Calendar t = startOfDay(d);
-        long diff = Math.round((t.getTimeInMillis() - m.getTimeInMillis()) / 86400000.0);
+        long diff = Math.round((t.getTimeInMillis() - mMs) / 86400000.0);
         return (int) Math.floor(diff / 7.0) + 1;
     }
 
@@ -719,7 +743,8 @@ public class Store {
     }
 
     public static Date dateOf(String termStart, int week, int day) {
-        Calendar m = startOfDay(parseDate(termStart));
+        Calendar m = Calendar.getInstance();
+        m.setTimeInMillis(termMidnightMs(termStart));
         m.add(Calendar.DAY_OF_MONTH, (Math.max(1, week) - 1) * 7 + Math.max(0, day - 1));
         return m.getTime();
     }
@@ -736,13 +761,31 @@ public class Store {
         return w >= 1 && w <= totalWeeks;
     }
 
+    /** 零分配时间解析（"08:30" → 510），避免热路径正则 split 产生垃圾对象 */
     public static int minOf(String hm) {
         if (hm == null) return 0;
-        String[] p = hm.split(":");
-        int h = 0, m = 0;
-        try { h = Integer.parseInt(p[0].trim()); } catch (Exception e) { }
-        try { if (p.length > 1) m = Integer.parseInt(p[1].trim()); } catch (Exception e) { }
+        int len = hm.length();
+        if (len == 0) return 0;
+        int colon = hm.indexOf(':');
+        if (colon < 0) return parseDigits(hm, 0, len) * 60;
+        int h = parseDigits(hm, 0, colon);
+        int m = parseDigits(hm, colon + 1, len);
         return h * 60 + m;
+    }
+
+    private static int parseDigits(String s, int start, int end) {
+        int val = 0;
+        boolean seen = false;
+        for (int i = start; i < end; i++) {
+            char ch = s.charAt(i);
+            if (ch >= '0' && ch <= '9') {
+                val = val * 10 + (ch - '0');
+                seen = true;
+            } else if (seen) {
+                break;
+            }
+        }
+        return val;
     }
 
     public static String hhmm(int min) {
@@ -813,6 +856,7 @@ public class Store {
     }
 
     public ArrayList<Course> coursesOn(int day, int week) {
+        if (dayOverrides.isEmpty()) return rawCoursesOn(day, week);
         String dateKey = fmt(dateOf(week, day));
         String rule = dayOverrides.get(dateKey);
         if (rule != null) {
@@ -1194,18 +1238,48 @@ public class Store {
         } catch (Exception e) {
             /* ignore */
         }
-        // 数据一变，桌面上那张「今日」卡片与课前提醒跟着更新
+        // 数据一变，把桌面卡片重绘与课前提醒闹钟移到后台单线程防抖队列，彻底不阻塞 UI 主线程
         if (ctx != null && !skipSecrets) {
-            try {
-                WidgetProvider.refresh(ctx);
-            } catch (Throwable t) {
-                /* 卡片刷新失败不能影响存盘 */
+            refreshSideEffectsAsync(ctx);
+        }
+    }
+
+    private static final Object BG_LOCK = new Object();
+    private static ScheduledExecutorService bgExec;
+    private static ScheduledFuture<?> pendingRefresh;
+
+    /** 后台单线程 + 180ms 防抖刷新桌面小组件与课前提醒，避免主线程绘制 Bitmap / Binder IPC 掉帧 */
+    public static void refreshSideEffectsAsync(Context c) {
+        if (c == null) return;
+        final Context appCtx = c.getApplicationContext() != null ? c.getApplicationContext() : c;
+        synchronized (BG_LOCK) {
+            if (bgExec == null) {
+                bgExec = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
+                    @Override
+                    public Thread newThread(Runnable r) {
+                        Thread t = new Thread(r, "kcb-bg-sync");
+                        t.setDaemon(true);
+                        t.setPriority(Thread.NORM_PRIORITY - 1);
+                        return t;
+                    }
+                });
             }
-            try {
-                ReminderReceiver.schedule(ctx, this);
-            } catch (Throwable t) {
-                /* 提醒调度失败不能影响存盘 */
-            }
+            if (pendingRefresh != null) pendingRefresh.cancel(false);
+            pendingRefresh = bgExec.schedule(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        WidgetProvider.refresh(appCtx);
+                    } catch (Throwable t) {
+                        /* 卡片刷新失败不能影响存盘 */
+                    }
+                    try {
+                        ReminderReceiver.schedule(appCtx, null);
+                    } catch (Throwable t) {
+                        /* 提醒调度失败不能影响存盘 */
+                    }
+                }
+            }, 180L, TimeUnit.MILLISECONDS);
         }
     }
 

@@ -229,4 +229,25 @@ public class ScheduleFeaturesTest {
         assertEquals("放假停课", offSt.pill);
         assertEquals(0, offSt.daySegs.size());
     }
+
+    @Test
+    public void fastTimeAndDateHelpers_handleEdgeInputsAndTermSwitch() {
+        assertEquals(0, Store.minOf(null));
+        assertEquals(0, Store.minOf(""));
+        assertEquals(510, Store.minOf("08:30"));
+        assertEquals(510, Store.minOf(" 8 : 30 "));
+        assertEquals(1385, Store.minOf("23:05"));
+        assertEquals(480, Store.minOf("08"));
+
+        Store s = createMemoryStore();
+        assertEquals("2026-09-07", Store.fmt(s.dateOf(1, 1)));
+        assertEquals("2026-09-14", Store.fmt(s.dateOf(2, 1)));
+        assertEquals(2, s.weekOf(s.dateOf(2, 3)));
+
+        // Switching termStart invalidates cached midnight cleanly
+        s.termStart = "2026-03-02";
+        assertEquals("2026-03-02", Store.fmt(s.dateOf(1, 1)));
+        assertEquals("2026-03-09", Store.fmt(s.dateOf(2, 1)));
+        assertEquals(1, s.weekOf(s.dateOf(1, 5)));
+    }
 }

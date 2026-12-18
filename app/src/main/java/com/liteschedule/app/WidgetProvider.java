@@ -27,7 +27,7 @@ public class WidgetProvider extends AppWidgetProvider {
     public static final String ACTION_TICK = "com.liteschedule.app.WIDGET_TICK";
 
     /** 防止 save() → refresh() → new Store() → save() 这种回环 */
-    private static boolean refreshing = false;
+    private static volatile boolean refreshing = false;
 
     @Override
     public void onUpdate(Context c, AppWidgetManager m, int[] ids) {

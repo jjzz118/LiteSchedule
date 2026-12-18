@@ -148,11 +148,15 @@ public class MainActivity extends Activity {
         setContentView(buildShell());
         repairSyncUrl();
         showTab(0);
-        // 打开 App 顺手把桌面卡片刷到最新（没放过卡片时这里什么也不做）
-        WidgetProvider.refresh(this);
-        ReminderReceiver.schedule(this, S);
-        autoSyncOnOpen();
-        autoCheckUpdate();
+        // 桌面小组件重绘、提醒重排与静默网络任务延后到首帧渲染之后，冷启动直出画面不卡首帧
+        getWindow().getDecorView().post(new Runnable() {
+            public void run() {
+                if (isFinishing()) return;
+                Store.refreshSideEffectsAsync(MainActivity.this);
+                autoSyncOnOpen();
+                autoCheckUpdate();
+            }
+        });
     }
 
     @Override
@@ -193,7 +197,7 @@ public class MainActivity extends Activity {
         setContentView(buildShell());
         showTab(tab);
         applySecureScreen();
-        WidgetProvider.refresh(this);      // 系统换肤后，桌面卡片的底图也要换
+        Store.refreshSideEffectsAsync(this);      // 系统换肤后后台刷新桌面卡片，不卡顿当前界面
     }
 
     /** 把 8 个缓存色从 Theme 重新取一遍（换主题 / 系统换肤后必须调） */
@@ -239,6 +243,36 @@ public class MainActivity extends Activity {
             }
         }
         dv.setSystemUiVisibility(f);
+        preferHighRefreshRate(w);
+    }
+
+    /** 主动请求同分辨率下的最高屏幕刷新率（90/120/144Hz），避免部分 ROM 对原生 Activity 默认锁 60Hz */
+    private void preferHighRefreshRate(Window w) {
+        try {
+            android.view.Display disp = Build.VERSION.SDK_INT >= 30
+                    ? getDisplay()
+                    : getWindowManager().getDefaultDisplay();
+            if (disp == null) return;
+            android.view.Display.Mode cur = disp.getMode();
+            android.view.Display.Mode[] modes = disp.getSupportedModes();
+            if (cur == null || modes == null || modes.length <= 1) return;
+            android.view.Display.Mode best = cur;
+            for (int i = 0; i < modes.length; i++) {
+                android.view.Display.Mode m = modes[i];
+                if (m.getPhysicalWidth() == cur.getPhysicalWidth()
+                        && m.getPhysicalHeight() == cur.getPhysicalHeight()
+                        && m.getRefreshRate() > best.getRefreshRate()) {
+                    best = m;
+                }
+            }
+            if (best.getModeId() != cur.getModeId()) {
+                WindowManager.LayoutParams lp = w.getAttributes();
+                lp.preferredDisplayModeId = best.getModeId();
+                w.setAttributes(lp);
+            }
+        } catch (Throwable ignored) {
+            /* 不支持切刷新率的机型安全跳过 */
+        }
     }
 
     /** 设置页里切主题色：存下来 → 全壳重建 → 停在同一子页 */
@@ -267,7 +301,7 @@ public class MainActivity extends Activity {
         setContentView(buildShell());
         showTab(2);
         applySecureScreen();
-        WidgetProvider.refresh(this);      // 桌面卡片也是浅色底图，跟着换
+        Store.refreshSideEffectsAsync(this);      // 后台刷新桌面卡片，切换主题零卡顿
         toast(m == Theme.MODE_LIGHT ? "已切到浅色"
                 : m == Theme.MODE_DARK ? "已切到深色" : "跟随系统深浅色");
     }
@@ -1977,7 +2011,6 @@ public class MainActivity extends Activity {
                     public void on(int v) {
                         S.widgetStyle = Widget.clampStyle(v);
                         S.save();
-                        WidgetProvider.refresh(MainActivity.this);
                         toast("已切换桌面卡片样式：" + Widget.STYLE_NAMES[S.widgetStyle]);
                     }
                 }));
@@ -4341,7 +4374,7 @@ public class MainActivity extends Activity {
                 applyWindowTheme();
                 setContentView(buildShell());
                 applySecureScreen();
-                WidgetProvider.refresh(this);
+                Store.refreshSideEffectsAsync(this);
                 extra = "，主题已跟着恢复";
             }
             toast("已导入 " + S.courses.size() + " 门课" + extra);

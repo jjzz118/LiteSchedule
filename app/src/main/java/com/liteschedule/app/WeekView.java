@@ -10,8 +10,10 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
+import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.widget.OverScroller;
 
 import java.util.ArrayList;
 
@@ -76,10 +78,14 @@ public class WeekView extends View {
     private float downX, downY, lastX, lastY;
     /** 屏幕坐标系起手点与时间：避免 translationX 改变本地 getX() 引发拖拽抖动 */
     private float downRawX, downRawY;
-    private long downAt = 0L;
     private boolean dragging = false;
     /** 未横向放大时的跟手翻周状态 */
     private boolean swipingWeek = false;
+    private boolean dragHwLayer = false;
+    private final OverScroller panScroller;
+    private VelocityTracker velocityTracker;
+    private final float flingSwipeVel;
+    private final float minFlingVel;
     private long lastTapAt = 0L;
     private float lastTapX, lastTapY;
     private final float slop;
@@ -108,13 +114,20 @@ public class WeekView extends View {
         dashPaint.setColor(cLine);
         dashPaint.setStrokeWidth(Math.max(1f, Ui.density * 0.6f));
         dashPaint.setPathEffect(new DashPathEffect(new float[]{Ui.dp(3.5f), Ui.dp(4.5f)}, 0f));
-        slop = ViewConfiguration.get(c).getScaledTouchSlop();
+        ViewConfiguration vc = ViewConfiguration.get(c);
+        slop = vc.getScaledTouchSlop();
+        minFlingVel = vc.getScaledMinimumFlingVelocity();
+        flingSwipeVel = Ui.dp(260);
+        panScroller = new OverScroller(c);
         scaleDetector = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override
             public boolean onScaleBegin(ScaleGestureDetector d) {
                 if (S == null) return false;
+                panScroller.forceFinished(true);
+                clearDragLayer();
                 didScale = true;
                 dragging = false;
+                swipingWeek = false;
                 scaleRowAcc = S.weekRowScale;
                 scaleColAcc = S.weekColScale;
                 return true;
@@ -537,53 +550,54 @@ public class WeekView extends View {
         return n;
     }
 
-    /**
-     * 这一行最多能放到第几个字符。
-     * 教室名优先在「-」前面断（「外语楼-105」断成「外语楼」/「-105」），
-     * 否则窄格子会把楼号拆成「外语楼-10」+「5」，看着像丢了个字。
-     */
+    /** 这一行最多能放到第几个字符：走原生 Skia Paint.breakText，零临时 String 分配 */
     private int breakAt(String s, int start, float maxW, Paint p) {
-        int end = start + 1;
-        while (end < s.length() && p.measureText(s.substring(start, end + 1)) <= maxW) end++;
-        if (end >= s.length()) return s.length();
+        int len = s.length();
+        int count = p.breakText(s, start, len, true, maxW, null);
+        if (count < 1) count = 1;
+        int end = start + count;
+        if (end >= len) return len;
         int hy = s.lastIndexOf('-', end - 1);
-        if (hy > start && onlyDigits(s.substring(hy + 1))) return hy;
+        if (hy > start && onlyDigits(s, hy + 1, len)) return hy;
         return end;
     }
 
-    /** 剩下的是不是纯数字（楼号 105 / 302 这种） */
-    private boolean onlyDigits(String s) {
-        if (s == null || s.length() == 0) return false;
-        for (int i = 0; i < s.length(); i++) {
-            if (!Character.isDigit(s.charAt(i))) return false;
+    /** 剩下的是不是纯数字（楼号 105 / 302 这种），零 substring 分配 */
+    private boolean onlyDigits(String s, int from, int to) {
+        if (s == null || from >= to) return false;
+        for (int i = from; i < to; i++) {
+            char ch = s.charAt(i);
+            if (ch < '0' || ch > '9') return false;
         }
         return true;
     }
 
     private int drawWrap(Canvas c, String s, float x, float y, float maxW, float lineH, int maxLines, Paint p) {
-        if (s == null) s = "";
+        if (s == null) return 1;
+        int len = s.length();
         int n = 0;
         int start = 0;
-        while (start < s.length() && n < maxLines) {
+        while (start < len && n < maxLines) {
             int end = breakAt(s, start, maxW, p);
-            String line = s.substring(start, end);
-            if (n == maxLines - 1 && end < s.length()) {
-                line = ellipsis(line + s.substring(end), maxW, p);
+            if (n == maxLines - 1 && end < len) {
+                String line = ellipsis(s, start, len, maxW, p);
+                c.drawText(line, x, y + n * lineH, p);
+            } else {
+                c.drawText(s, start, end, x, y + n * lineH, p);
             }
-            c.drawText(line, x, y + n * lineH, p);
             n++;
             start = end;
         }
         return Math.max(n, 1);
     }
 
-    private String ellipsis(String s, float maxW, Paint p) {
-        if (p.measureText(s) <= maxW) return s;
-        String out = s;
-        while (out.length() > 1 && p.measureText(out + "…") > maxW) {
-            out = out.substring(0, out.length() - 1);
-        }
-        return out + "…";
+    private String ellipsis(String s, int start, int len, float maxW, Paint p) {
+        if (p.measureText(s, start, len) <= maxW) return s.substring(start, len);
+        float ellW = p.measureText("…");
+        float avail = Math.max(0f, maxW - ellW);
+        int count = p.breakText(s, start, len, true, avail, null);
+        if (count < 1) count = 1;
+        return s.substring(start, Math.min(len, start + count)) + "…";
     }
 
     private float sp(float v) {
@@ -591,21 +605,71 @@ public class WeekView extends View {
     }
 
     @Override
+    public void computeScroll() {
+        if (panScroller.computeScrollOffset()) {
+            offX = panScroller.getCurrX();
+            offY = panScroller.getCurrY();
+            clampOffsets();
+            postInvalidateOnAnimation();
+        }
+    }
+
+    private void enableDragLayer() {
+        if (!dragHwLayer) {
+            dragHwLayer = true;
+            setLayerType(LAYER_TYPE_HARDWARE, null);
+        }
+    }
+
+    private void clearDragLayer() {
+        if (dragHwLayer) {
+            dragHwLayer = false;
+            setLayerType(LAYER_TYPE_NONE, null);
+        }
+    }
+
+    private void recycleVelocity() {
+        if (velocityTracker != null) {
+            velocityTracker.recycle();
+            velocityTracker = null;
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        panScroller.forceFinished(true);
+        clearDragLayer();
+        recycleVelocity();
+    }
+
+    @Override
     public boolean onTouchEvent(MotionEvent e) {
         if (S == null) return false;
         scaleDetector.onTouchEvent(e);
         if (scaleDetector.isInProgress() || e.getPointerCount() > 1) {
+            panScroller.forceFinished(true);
+            clearDragLayer();
+            didScale = true;
             dragging = false;
+            swipingWeek = false;
             return true;
         }
+        if (velocityTracker == null) velocityTracker = VelocityTracker.obtain();
+        MotionEvent rawEv = MotionEvent.obtain(e);
+        rawEv.setLocation(e.getRawX(), e.getRawY());
+        velocityTracker.addMovement(rawEv);
+        rawEv.recycle();
+
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 animate().cancel();
+                panScroller.forceFinished(true);
+                clearDragLayer();
                 downX = lastX = e.getX();
                 downY = lastY = e.getY();
                 downRawX = e.getRawX();
                 downRawY = e.getRawY();
-                downAt = System.currentTimeMillis();
                 dragging = false;
                 swipingWeek = false;
                 didScale = false;
@@ -621,6 +685,7 @@ public class WeekView extends View {
                     if (swipeListener != null && maxOffX <= 2f
                             && Math.abs(rawDx) > Math.abs(rawDy) * 1.05f) {
                         swipingWeek = true;
+                        enableDragLayer();
                     }
                     return true;
                 }
@@ -647,18 +712,24 @@ public class WeekView extends View {
             case MotionEvent.ACTION_UP:
                 if (didScale) {
                     didScale = false;
+                    recycleVelocity();
                     return true;
                 }
+                velocityTracker.computeCurrentVelocity(1000);
+                float vx = velocityTracker.getXVelocity();
+                float vy = velocityTracker.getYVelocity();
+                recycleVelocity();
                 if (swipingWeek) {
                     float dx = e.getRawX() - downRawX;
-                    long dt = Math.max(1L, System.currentTimeMillis() - downAt);
-                    float vx = Math.abs(dx) / dt; // px / ms
-                    boolean triggered = Math.abs(dx) >= Ui.dp(44)
-                            || (Math.abs(dx) >= Ui.dp(22) && vx >= 0.40f);
+                    boolean sameDirFlick = Math.abs(dx) >= Ui.dp(20)
+                            && Math.abs(vx) >= flingSwipeVel
+                            && Math.signum(vx) == Math.signum(dx);
+                    boolean triggered = Math.abs(dx) >= Ui.dp(44) || sameDirFlick;
                     boolean canPrev = triggered && dx > 0f && week > 1;
                     boolean canNext = triggered && dx < 0f && week < S.totalWeeks;
                     swipingWeek = false;
                     dragging = false;
+                    clearDragLayer();
                     if (swipeListener != null && (canPrev || canNext)) {
                         Fx.haptic(this);
                         swipeListener.onSwipe(canNext ? 1 : -1);
@@ -668,16 +739,27 @@ public class WeekView extends View {
                     return true;
                 }
                 if (dragging) {
-                    float dx = e.getRawX() - downRawX;
-                    float dy = e.getRawY() - downRawY;
-                    if (swipeListener != null && maxOffX <= 2f
-                            && Math.abs(dx) >= Ui.dp(44)
-                            && Math.abs(dx) > Math.abs(dy) * 1.2f) {
-                        boolean canPrev = dx > 0f && week > 1;
-                        boolean canNext = dx < 0f && week < S.totalWeeks;
-                        if (canPrev || canNext) {
-                            Fx.haptic(this);
-                            swipeListener.onSwipe(canNext ? 1 : -1);
+                    if (maxOffX > 1f || maxOffY > 1f) {
+                        if (Math.abs(vx) >= minFlingVel || Math.abs(vy) >= minFlingVel) {
+                            panScroller.fling(
+                                    Math.round(offX), Math.round(offY),
+                                    Math.round(-vx), Math.round(-vy),
+                                    0, Math.round(maxOffX),
+                                    0, Math.round(maxOffY));
+                            postInvalidateOnAnimation();
+                        }
+                    } else {
+                        float dx = e.getRawX() - downRawX;
+                        float dy = e.getRawY() - downRawY;
+                        if (swipeListener != null
+                                && Math.abs(dx) >= Ui.dp(44)
+                                && Math.abs(dx) > Math.abs(dy) * 1.2f) {
+                            boolean canPrev = dx > 0f && week > 1;
+                            boolean canNext = dx < 0f && week < S.totalWeeks;
+                            if (canPrev || canNext) {
+                                Fx.haptic(this);
+                                swipeListener.onSwipe(canNext ? 1 : -1);
+                            }
                         }
                     }
                     dragging = false;
@@ -686,6 +768,8 @@ public class WeekView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_CANCEL:
+                recycleVelocity();
+                clearDragLayer();
                 if (swipingWeek) springBack();
                 swipingWeek = false;
                 dragging = false;
@@ -727,7 +811,8 @@ public class WeekView extends View {
         int day = (int) ((cx - leftW) / cellW) + 1;
         int row = (int) ((cy - headH) / rowH) + 1;
         if (day < 1 || day > 7) return;
-        ArrayList<Store.Course> list = S.coursesOn(day, week);
+        ArrayList<Store.Course> list = (cachedWeek == week && cachedDays[day - 1] != null)
+                ? cachedDays[day - 1] : S.coursesOn(day, week);
         for (int i = 0; i < list.size(); i++) {
             Store.Course co = list.get(i);
             if (row >= co.from && row <= co.to) {
