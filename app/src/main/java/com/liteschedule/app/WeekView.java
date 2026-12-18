@@ -89,9 +89,19 @@ public class WeekView extends View {
         @Override
         public void run() {
             if (S == null || longClickListener == null || dragging || swipingWeek || didScale) return;
-            Store.Course hit = courseAt(downX + offX, downY + offY);
+            float cx = downX + offX;
+            float cy = downY + offY;
+            Store.Course hit = courseAt(cx, cy);
             if (hit != null) {
                 longPressed = true;
+                int day = (int) ((cx - leftW) / cellW) + 1;
+                if (day >= 1 && day <= 7) {
+                    triggerFlash(1,
+                            leftW + (day - 1) * cellW + Ui.dp(1.5f),
+                            headH + (hit.from - 1) * rowH + Ui.dp(2),
+                            leftW + day * cellW - Ui.dp(1.5f),
+                            headH + hit.to * rowH - Ui.dp(2));
+                }
                 Fx.haptic(WeekView.this);
                 longClickListener.onLongClick(hit, week);
             }

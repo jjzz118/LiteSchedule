@@ -58,6 +58,11 @@ public class SettingsStructureTest {
                 themeSrc.contains("ACCENT_DYNAMIC") && themeSrc.contains("壁纸取色"));
         assertTrue("ScheduleCodec should exist for offline share codes",
                 readSrc("ScheduleCodec.java").contains("LS1:"));
+        String bsSrc = readSrc("BottomSheet.java");
+        assertTrue("BottomSheet should include scrim linkage and animated SwitchPill",
+                bsSrc.contains("scrim") && bsSrc.contains("class SwitchPill"));
+        assertTrue("MainActivity should include sliding day pill and cross-fade theme transition",
+                src.contains("stripPill") && src.contains("rebuildShellCrossFade"));
 
         Path resDrawable = resolveMainDir().resolve("res/drawable");
         assertTrue("Missing settings gear icon ic_settings.xml",

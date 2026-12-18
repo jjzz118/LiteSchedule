@@ -275,17 +275,60 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 设置页里切主题色：存下来 → 全壳重建 → 停在同一子页 */
+    /** 无闪屏换肤：截取旧画面盖在新壳上 220ms 柔和淡出 */
+    private void rebuildShellCrossFade(int targetTab) {
+        Bitmap snap = null;
+        try {
+            View oldRoot = findViewById(android.R.id.content);
+            if (oldRoot != null && oldRoot.getWidth() > 0 && oldRoot.getHeight() > 0) {
+                snap = Bitmap.createBitmap(oldRoot.getWidth(), oldRoot.getHeight(), Bitmap.Config.ARGB_8888);
+                Canvas cv = new Canvas(snap);
+                oldRoot.draw(cv);
+            }
+        } catch (Throwable ignored) {
+            snap = null;
+        }
+        reloadColors();
+        applyWindowTheme();
+        View newShell = buildShell();
+        setContentView(newShell);
+        showTab(targetTab);
+        applySecureScreen();
+        if (snap != null && newShell instanceof FrameLayout) {
+            final Bitmap bmp = snap;
+            final FrameLayout host = (FrameLayout) newShell;
+            final ImageView overlay = new ImageView(this);
+            overlay.setScaleType(ImageView.ScaleType.FIT_XY);
+            overlay.setImageBitmap(bmp);
+            overlay.setClickable(false);
+            overlay.setFocusable(false);
+            host.addView(overlay, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            overlay.animate()
+                    .alpha(0f)
+                    .setDuration(220L)
+                    .setInterpolator(Fx.EASE)
+                    .withLayer()
+                    .withEndAction(new Runnable() {
+                        public void run() {
+                            host.removeView(overlay);
+                            overlay.setImageDrawable(null);
+                            if (!bmp.isRecycled()) bmp.recycle();
+                        }
+                    })
+                    .start();
+        } else if (snap != null && !snap.isRecycled()) {
+            snap.recycle();
+        }
+    }
+
+    /** 设置页里切主题色：存下来 → 无闪屏过渡重建 → 停在同一子页 */
     private void applyAccent(int idx) {
         if (Theme.accentIndex() == idx) return;
         View cur = body == null ? null : body.getChildAt(0);
         if (cur instanceof ScrollView) settingsScrollY = ((ScrollView) cur).getScrollY();
         Theme.setAccent(this, idx);
-        reloadColors();
-        applyWindowTheme();
-        setContentView(buildShell());
-        showTab(2);
-        applySecureScreen();
+        rebuildShellCrossFade(2);
         Store.refreshSideEffectsAsync(this);
         if (idx == Theme.ACCENT_DYNAMIC && !Theme.supportsDynamicColor()) {
             toast("壁纸取色需 Android 12+，当前沿用克莱因蓝");
@@ -294,18 +337,14 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 设置页里切主题：存下来 → 换肤 → 整壳重建 → 停在同一子页 */
+    /** 设置页里切主题：存下来 → 无闪屏过渡换肤 → 停在同一子页 */
     private void applyThemeMode(int m) {
         if (Theme.mode() == m) return;
         // 记下当前滚动位置，重建后还在原处，不会跳回顶部
         View cur = body == null ? null : body.getChildAt(0);
         if (cur instanceof ScrollView) settingsScrollY = ((ScrollView) cur).getScrollY();
         Theme.setMode(this, m);
-        reloadColors();
-        applyWindowTheme();
-        setContentView(buildShell());
-        showTab(2);
-        applySecureScreen();
+        rebuildShellCrossFade(2);
         Store.refreshSideEffectsAsync(this);      // 后台刷新桌面卡片，切换主题零卡顿
         toast(m == Theme.MODE_LIGHT ? "已切到浅色"
                 : m == Theme.MODE_DARK ? "已切到深色" : "跟随系统深浅色");
@@ -817,17 +856,25 @@ public class MainActivity extends Activity {
         LinearLayout col = Ui.col(this);
         col.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(96));
 
-        /* --- 7 天快捷日期条（切换日期时原地不动，仅更新选中态与下方内容平滑横滑） --- */
+        /* --- 7 天快捷日期条（独立高亮滑块丝滑滑动 + 下方内容平滑横滑） --- */
         final LinearLayout[] dayCells = new LinearLayout[7];
         final TextView[] dayTvDay = new TextView[7];
         final TextView[] dayTvNum = new TextView[7];
         final View[] dayDots = new View[7];
         final FrameLayout todayHost = new FrameLayout(this);
 
-        LinearLayout stripBar = Ui.row(this);
-        stripBar.setBackground(Ui.bg(cCard, 18, 1, Theme.c("#0D000000", "#1CFFFFFF")));
-        stripBar.setElevation(Ui.dp(1));
-        stripBar.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+        FrameLayout stripCard = new FrameLayout(this);
+        stripCard.setBackground(Ui.bg(cCard, 18, 1, Theme.c("#0D000000", "#1CFFFFFF")));
+        stripCard.setElevation(Ui.dp(1));
+        stripCard.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+
+        final View stripPill = new View(this);
+        stripPill.setBackground(Ui.bg(cAccent, 13));
+        stripPill.setElevation(Ui.dp(1.5f));
+        stripCard.addView(stripPill, new FrameLayout.LayoutParams(
+                Ui.dp(42), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final LinearLayout stripBar = Ui.row(this);
         for (int d = 1; d <= 7; d++) {
             final int dayNum = d;
             final int idx = d - 1;
@@ -868,7 +915,16 @@ public class MainActivity extends Activity {
                     curDowRef[0] = dayNum;
                     todayPickDow = (dayNum == realDow) ? 0 : dayNum;
                     styleDayStrip(dayCells, dayTvDay, dayTvNum, dayDots, realDow, dayNum);
-                    Fx.pop(v);
+                    if (stripBar.getWidth() > 0) {
+                        float slotW = stripBar.getWidth() / 7f;
+                        stripPill.animate().cancel();
+                        stripPill.animate()
+                                .translationX((dayNum - 1) * slotW)
+                                .setDuration(210L)
+                                .setInterpolator(Fx.EASE)
+                                .withLayer()
+                                .start();
+                    }
                     updateTodayHeader(nc, w, realDow, dayNum, true);
                     swapTodayContent(todayHost, now, w, realDow, dayNum, nowMin, dir,
                             new Runnable() {
@@ -883,10 +939,30 @@ public class MainActivity extends Activity {
             Fx.press(cell);
             stripBar.addView(cell, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
+        stripCard.addView(stripBar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        stripBar.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int l, int t, int r, int b,
+                                       int ol, int ot, int or, int ob) {
+                int wPx = r - l;
+                int hPx = b - t;
+                if (wPx > 0 && hPx > 0) {
+                    int slotW = wPx / 7;
+                    ViewGroup.LayoutParams lp = stripPill.getLayoutParams();
+                    if (lp.width != slotW || lp.height != hPx) {
+                        lp.width = slotW;
+                        lp.height = hPx;
+                        stripPill.setLayoutParams(lp);
+                    }
+                    stripPill.setTranslationX((curDowRef[0] - 1) * (wPx / 7f));
+                }
+            }
+        });
         styleDayStrip(dayCells, dayTvDay, dayTvNum, dayDots, realDow, initialDow);
         LinearLayout.LayoutParams sblp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         sblp.bottomMargin = Ui.dp(12);
-        col.addView(stripBar, sblp);
+        col.addView(stripCard, sblp);
 
         View firstContent = buildTodayContent(now, w, realDow, initialDow, nowMin, animIn,
                 new Runnable() {
@@ -924,8 +1000,8 @@ public class MainActivity extends Activity {
             int d = i + 1;
             boolean sel = (d == selectedDow);
             boolean isToday = (d == realDow);
-            if (sel) cells[i].setBackground(Ui.bg(cAccent, 13));
-            else if (isToday) cells[i].setBackground(Ui.bg(Theme.accentSoft(), 13));
+            // 选中态底色交给独立滑块 stripPill，此处仅给非选中时的「今天」留柔和浅底
+            if (!sel && isToday) cells[i].setBackground(Ui.bg(Theme.accentSoft(), 13));
             else cells[i].setBackground(null);
 
             tvDay[i].setTextColor(sel ? Theme.accentOn() : (isToday ? cAccent : cText3));
@@ -1227,13 +1303,27 @@ public class MainActivity extends Activity {
         sllp.leftMargin = Ui.dp(10);
         sec.addView(secLine, sllp);
         if (!list.isEmpty()) {
-            TextView btnCopy = Ui.tv(this, "复制日程", 11.5f, cAccent, true);
+            final TextView btnCopy = Ui.tv(this, "复制日程", 11.5f, cAccent, true);
             btnCopy.setBackground(Ui.bg(Theme.accentSoft(), 8));
             btnCopy.setPadding(Ui.dp(9), Ui.dp(4), Ui.dp(9), Ui.dp(4));
+            final Runnable resetCopy = new Runnable() {
+                public void run() {
+                    if (!btnCopy.isAttachedToWindow()) return;
+                    btnCopy.setText("复制日程");
+                    btnCopy.setTextColor(cAccent);
+                    btnCopy.setBackground(Ui.bg(Theme.accentSoft(), 8));
+                }
+            };
             btnCopy.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     Fx.haptic(v);
                     copyDaySchedule(now, w, realDow, showDow, list);
+                    btnCopy.removeCallbacks(resetCopy);
+                    btnCopy.setText("✓ 已复制");
+                    btnCopy.setTextColor(Theme.c("#177A5C", "#5FD4AE"));
+                    btnCopy.setBackground(Ui.bg(Theme.c("#E8F5EF", "#142E26"), 8));
+                    Fx.pop(btnCopy);
+                    btnCopy.postDelayed(resetCopy, 1400L);
                 }
             });
             Fx.press(btnCopy);
@@ -1331,7 +1421,6 @@ public class MainActivity extends Activity {
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText("LiteScheduleDay", sb.toString().trim()));
         }
-        toast("已复制当日日程到剪贴板");
     }
 
     private LinearLayout.LayoutParams itemLp() {
@@ -2227,28 +2316,21 @@ public class MainActivity extends Activity {
         return r;
     }
 
-    /** 带明确「已开 / 已关」状态胶囊的开关行 */
+    /** 带原生感丝滑胶囊滑块的开关行 */
     private View toggleRow(String label, final boolean initialOn, final Runnable onToggle) {
         LinearLayout r = Ui.rowFull(this);
-        r.setPadding(Ui.dp(16), Ui.dp(13), Ui.dp(16), Ui.dp(13));
+        r.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
         r.addView(Ui.tv(this, label, 14f, Theme.c("#3A4048", "#DDE1E7"), true),
                 Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         final boolean[] state = new boolean[]{initialOn};
-        final TextView badge = Ui.tv(this, initialOn ? "已开" : "已关", 11.5f,
-                initialOn ? cAccent : cText3, true);
-        badge.setBackground(Ui.bg(initialOn ? Theme.accentSoft() : Theme.fillSoft(), 8));
-        badge.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(10), Ui.dp(4));
-        r.addView(badge);
+        final BottomSheet.SwitchPill sw = new BottomSheet.SwitchPill(this, initialOn);
+        r.addView(sw, Ui.lp(Ui.dp(44), Ui.dp(26)));
         r.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 Fx.haptic(v);
                 state[0] = !state[0];
+                sw.setChecked(state[0], true);
                 if (onToggle != null) onToggle.run();
-                boolean on = state[0];
-                badge.setText(on ? "已开" : "已关");
-                badge.setTextColor(on ? cAccent : cText3);
-                badge.setBackground(Ui.bg(on ? Theme.accentSoft() : Theme.fillSoft(), 8));
-                Fx.pop(badge);
             }
         });
         Fx.press(r);
@@ -2737,15 +2819,13 @@ public class MainActivity extends Activity {
                 /* 落到下面的手动说明 */
             }
         }
-        new AlertDialog.Builder(this)
-                .setTitle("添加到桌面")
-                .setMessage("这个桌面不支持从应用内直接添加，手动加一下：\n\n"
+        BottomSheet.info(this, "添加到桌面",
+                "这个桌面不支持从应用内直接添加，手动加一下：\n\n"
                         + "1. 长按桌面空白处\n"
                         + "2. 选「小组件 / 微件 / 卡片」\n"
                         + "3. 找到「轻课表」，选「轻课表 · 今日」拖到桌面\n\n"
-                        + "放好后长按卡片还能改它自己的长宽。")
-                .setPositiveButton("知道了", null)
-                .show();
+                        + "放好后长按卡片还能改它自己的长宽。",
+                "知道了");
     }
 
     private View sectionTitle(String s) {
@@ -3187,18 +3267,15 @@ public class MainActivity extends Activity {
     /** 保存时和别的课撞了：说清撞哪门，让用户自己决定要不要留 */
     private void confirmClash(String other, final Store.Course c,
                               final Store.Course existing, final android.app.Dialog dlg) {
-        new AlertDialog.Builder(this)
-                .setTitle("这节课已经有课了")
-                .setMessage("周" + Store.DAY_SHORT[c.day - 1] + " 第 " + c.from + "–" + c.to
-                        + " 节已经有「" + other + "」，周次也重叠。\n\n仍要保存吗？")
-                .setPositiveButton("仍然保存", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
+        BottomSheet.confirm(this, "这节课已经有课了",
+                "周" + Store.DAY_SHORT[c.day - 1] + " 第 " + c.from + "–" + c.to
+                        + " 节已经有「" + other + "」，周次也重叠。\n\n仍要保存吗？",
+                "改一下", "仍然保存", false, new Runnable() {
+                    public void run() {
                         saveCourse(c, existing);
                         dlg.dismiss();
                     }
-                })
-                .setNegativeButton("改一下", null)
-                .show();
+                });
     }
 
     private int parseInt(String s, int def) {
@@ -3223,23 +3300,21 @@ public class MainActivity extends Activity {
     }
 
     private void pickTotalWeeks() {
+        final BottomSheet bs = BottomSheet.create(this, "学期总周数", "一般为 16–20 周（范围 1–30 周）", false, true);
         final EditText e = field(String.valueOf(S.totalWeeks), InputType.TYPE_CLASS_NUMBER);
-        LinearLayout col = Ui.col(this);
-        col.setPadding(Ui.dp(20), Ui.dp(10), Ui.dp(20), Ui.dp(4));
-        col.addView(Ui.tv(this, "一般 16-20 周", 12f, cText3, false));
-        col.addView(e);
-        new AlertDialog.Builder(this)
-                .setTitle("学期总周数")
-                .setView(col)
-                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        S.totalWeeks = Math.max(1, Math.min(30, parseInt(e.getText().toString(), 18)));
-                        S.save();
-                        showTab(tab);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        bs.body.addView(e);
+        bs.addButton(this, "取消", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        bs.addButton(this, "保存", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                S.totalWeeks = Math.max(1, Math.min(30, parseInt(e.getText().toString(), 18)));
+                S.save();
+                bs.dismiss();
+                showTab(tab);
+            }
+        });
+        bs.show();
     }
 
     /* ================= 弹窗：作息方案 ================= */
@@ -3282,16 +3357,17 @@ public class MainActivity extends Activity {
 
     /** 作息方案列表 */
     private void planListDialog() {
-        final AlertDialog[] holder = new AlertDialog[1];
+        final BottomSheet[] holder = new BottomSheet[1];
 
         LinearLayout col = Ui.col(this);
-        col.setPadding(Ui.dp(18), Ui.dp(2), Ui.dp(18), Ui.dp(2));
 
         Store.Plan today = S.planToday();
         col.addView(noteText("今天用「" + today.nameOr() + "」（" + today.rangeText() + "）。"
                 + "日期范围重叠时，按列表里靠前的那套算。"));
 
         LinearLayout box = cardBox();
+        box.setBackground(Ui.bg(Theme.fillSoft(), 14));
+        box.setElevation(0f);
         for (int i = 0; i < S.plans.size(); i++) {
             final Store.Plan p = S.plans.get(i);
             if (i > 0) box.addView(sep());
@@ -3317,28 +3393,28 @@ public class MainActivity extends Activity {
                 editPlan(p);
             }
         }));
-        col.addView(box);
+        LinearLayout.LayoutParams blp = Ui.full();
+        blp.topMargin = Ui.dp(10);
+        col.addView(box, blp);
 
-        ScrollView sv = new ScrollView(this);
-        sv.addView(col);
-
-        AlertDialog d = new AlertDialog.Builder(this)
-                .setTitle("作息方案 · " + S.plans.size() + " 套")
-                .setView(sv)
-                .setPositiveButton("完成", null)
-                .show();
-        holder[0] = d;
-        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+        final BottomSheet bs = BottomSheet.create(this, "作息方案 · " + S.plans.size() + " 套",
+                "点击任意方案修改生效日期与每节课起止时间", true, true);
+        bs.body.addView(col);
+        bs.addButton(this, "完成", true, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        holder[0] = bs;
+        bs.dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             public void onDismiss(DialogInterface x) { if (tab == 2) showTab(tab); }
         });
+        bs.show();
     }
 
     /** 编辑一套作息：名称 + 生效日期 + 逐节时间 */
     private void editPlan(final Store.Plan p) {
-        final AlertDialog[] holder = new AlertDialog[1];
+        final BottomSheet[] holder = new BottomSheet[1];
 
         LinearLayout col = Ui.col(this);
-        col.setPadding(Ui.dp(18), Ui.dp(2), Ui.dp(18), Ui.dp(2));
 
         col.addView(smallLabel("名称"));
         final EditText eName = field(p.name, InputType.TYPE_CLASS_TEXT);
@@ -3374,8 +3450,6 @@ public class MainActivity extends Activity {
                         : "同年生效：" + p.fm + " 月 " + p.fd + " 日 至 " + p.tm + " 月 " + p.td + " 日";
                 String hint = S.overlapHint(p);
                 rangeTv.setText(hint.length() > 0 ? base + "\n" + hint : base);
-                boolean live = (p == S.planToday());
-                if (holder[0] != null) holder[0].setTitle((live ? "编辑 · " : "编辑（今天不用这套）· ") + p.nameOr());
             }
         };
         bFrom.setOnClickListener(new View.OnClickListener() {
@@ -3385,7 +3459,6 @@ public class MainActivity extends Activity {
                         p.fm = m; p.fd = d;
                         S.save(); S.syncPlan();
                         refresh.run();
-                        if (holder[0] != null) holder[0].setTitle("编辑 · " + p.nameOr());
                     }
                 });
             }
@@ -3405,6 +3478,8 @@ public class MainActivity extends Activity {
 
         col.addView(smallLabel("每节时长与节次"));
         LinearLayout dBox = cardBox();
+        dBox.setBackground(Ui.bg(Theme.fillSoft(), 14));
+        dBox.setElevation(0f);
         LinearLayout dRow = Ui.rowFull(this);
         dRow.setPadding(Ui.dp(16), Ui.dp(14), Ui.dp(16), Ui.dp(14));
         dRow.addView(Ui.tv(this, "一节课多少分钟", 14f, Theme.c("#3A4048", "#DDE1E7"), true),
@@ -3433,6 +3508,8 @@ public class MainActivity extends Activity {
 
         col.addView(smallLabel("每节课时间"));
         final LinearLayout timeBox = cardBox();
+        timeBox.setBackground(Ui.bg(Theme.fillSoft(), 14));
+        timeBox.setElevation(0f);
         final Runnable rebuild = new Runnable() {
             public void run() {
                 dVal.setText(p.lessonMin + " 分钟  ›");
@@ -3480,9 +3557,6 @@ public class MainActivity extends Activity {
         });
         rebuild.run();
 
-        ScrollView sv = new ScrollView(this);
-        sv.addView(col);
-
         LinearLayout foot = Ui.colFull(this);
         foot.setPadding(0, Ui.dp(10), 0, 0);
         TextView reset = Ui.tv(this, "恢复默认时间（" + Store.defTableName(p) + "）", 12f, cAccent, true);
@@ -3510,59 +3584,58 @@ public class MainActivity extends Activity {
         foot.addView(del, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(foot);
 
-        AlertDialog d = new AlertDialog.Builder(this)
-                .setTitle("编辑 · " + p.nameOr())
-                .setView(sv)
-                .setPositiveButton("完成", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface x, int w) {
-                        p.name = eName.getText().toString().trim();
-                        if (p.name.length() == 0) p.name = "未命名";
-                        S.save(); S.syncPlan();
-                        if (tab == 2) showTab(tab);
-                    }
-                })
-                .setNeutralButton("全部方案", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface x, int w) {
-                        p.name = eName.getText().toString().trim();
-                        if (p.name.length() == 0) p.name = "未命名";
-                        S.save(); S.syncPlan();
-                        planListDialog();
-                    }
-                })
-                .show();
-        holder[0] = d;
-        refresh.run();   // 补一次：标题里要标出「今天不用这套」
-        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+        boolean live = (p == S.planToday());
+        final BottomSheet bs = BottomSheet.create(this,
+                (live ? "编辑 · " : "编辑（今天不用这套）· ") + p.nameOr(),
+                "修改后立即生效", true, true);
+        bs.body.addView(col);
+        bs.addButton(this, "全部方案", false, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                p.name = eName.getText().toString().trim();
+                if (p.name.length() == 0) p.name = "未命名";
+                S.save(); S.syncPlan();
+                bs.dismiss();
+                planListDialog();
+            }
+        });
+        bs.addButton(this, "完成", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                p.name = eName.getText().toString().trim();
+                if (p.name.length() == 0) p.name = "未命名";
+                S.save(); S.syncPlan();
+                bs.dismiss();
+                if (tab == 2) showTab(tab);
+            }
+        });
+        holder[0] = bs;
+        bs.dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             public void onDismiss(DialogInterface x) { if (tab == 2) showTab(tab); }
         });
+        bs.show();
     }
 
     /** 把一套作息的时间恢复成出厂表（名称、日期范围不动） */
     private void confirmReset(final Store.Plan p, final Runnable after) {
         final String tn = Store.defTableName(p);
-        new AlertDialog.Builder(this)
-                .setTitle("恢复默认时间")
-                .setMessage("把「" + p.nameOr() + "」恢复成" + tn + "时间表：一天 10 节、每节 45 分钟。\n\n"
-                        + "你改过的这些时间会被覆盖。名称和生效日期保持不变。")
-                .setPositiveButton("恢复", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
+        BottomSheet.confirm(this, "恢复默认时间",
+                "把「" + p.nameOr() + "」恢复成" + tn + "时间表：一天 10 节、每节 45 分钟。\n\n"
+                        + "你改过的这些时间会被覆盖。名称和生效日期保持不变。",
+                "取消", "恢复", true, new Runnable() {
+                    public void run() {
                         S.resetPlanAndFit(p);
                         if (after != null) after.run();
                         toast("已恢复" + tn + "默认时间");
                     }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                });
     }
 
     /** 全部方案各自恢复成对应季节的出厂表 */
-    private void confirmResetAll(final AlertDialog[] holder) {
-        new AlertDialog.Builder(this)
-                .setTitle("恢复全部默认时间")
-                .setMessage("每一套作息都按自己的季节恢复成出厂时间表（夏时制 5/1–9/30、冬时制 10/1–4/30）。\n\n"
-                        + "名称和生效日期不变，改过的时间会被覆盖。")
-                .setPositiveButton("恢复", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
+    private void confirmResetAll(final BottomSheet[] holder) {
+        BottomSheet.confirm(this, "恢复全部默认时间",
+                "每一套作息都按自己的季节恢复成出厂时间表（夏时制 5/1–9/30、冬时制 10/1–4/30）。\n\n"
+                        + "名称和生效日期不变，改过的时间会被覆盖。",
+                "取消", "恢复", true, new Runnable() {
+                    public void run() {
                         for (int i = 0; i < S.plans.size(); i++) Store.resetPlan(S.plans.get(i));
                         S.minSections = 10;
                         S.fitSections();
@@ -3571,9 +3644,7 @@ public class MainActivity extends Activity {
                         planListDialog();
                         toast("已恢复全部方案的默认时间");
                     }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                });
     }
 
     private void pickPeriodFor(final Store.Plan p, final int idx, final Runnable after) {
@@ -3685,54 +3756,61 @@ public class MainActivity extends Activity {
             }
         });
 
-        new AlertDialog.Builder(this)
-                .setTitle("第 " + (idx + 1) + " 节")
-                .setView(col)
-                .setPositiveButton("完成", null)
-                .show();
+        final BottomSheet bs = BottomSheet.create(this, "第 " + (idx + 1) + " 节", null, false, true);
+        col.setPadding(0, 0, 0, 0);
+        bs.body.addView(col);
+        bs.addButton(this, "完成", true, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        bs.show();
     }
 
     /** 改每节时长，可选是否按新时长重算全部结束时间 */
     private void askLessonMin(final Store.Plan p, final Runnable onDone) {
+        final BottomSheet bs = BottomSheet.create(this, "每节时长",
+                "一节课多少分钟。改开始时间时，结束时间按这个自动算。", false, true);
         final EditText e = field(String.valueOf(p.lessonMin), InputType.TYPE_CLASS_NUMBER);
-        LinearLayout col = Ui.col(this);
-        col.setPadding(Ui.dp(18), Ui.dp(8), Ui.dp(18), Ui.dp(2));
-        col.addView(Ui.tv(this, "一节课多少分钟。改开始时间时，结束时间按这个自动算。", 12f, cText3, false));
-        col.addView(e);
-        new AlertDialog.Builder(this)
-                .setTitle("每节时长")
-                .setView(col)
-                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        p.lessonMin = Math.max(5, Math.min(180, parseInt(e.getText().toString(), 45)));
-                        S.save();
-                        recalcAsk(p, onDone);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        bs.body.addView(e);
+        bs.addButton(this, "取消", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        bs.addButton(this, "保存", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                p.lessonMin = Math.max(5, Math.min(180, parseInt(e.getText().toString(), 45)));
+                S.save();
+                bs.dismiss();
+                recalcAsk(p, onDone);
+            }
+        });
+        bs.show();
     }
 
     private void recalcAsk(final Store.Plan p, final Runnable onDone) {
-        new AlertDialog.Builder(this)
-                .setTitle("重算结束时间？")
-                .setMessage("按「开始时间 + " + p.lessonMin + " 分钟」重算全部 " + p.pe.length + " 节的结束时间。\n\n"
-                        + "手动改过的结束时间会被覆盖。")
-                .setPositiveButton("重算全部", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        for (int i = 0; i < p.pe.length; i++) p.pe[i] = Store.endFrom(p.ps[i], p.lessonMin);
-                        S.save();
-                        S.syncPlan();
-                        if (onDone != null) onDone.run();
-                    }
-                })
-                .setNegativeButton("只改时长", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        S.save();
-                        if (onDone != null) onDone.run();
-                    }
-                })
-                .show();
+        final BottomSheet bs = BottomSheet.create(this, "重算结束时间？", null, false, true);
+        TextView tv = Ui.tv(this,
+                "按「开始时间 + " + p.lessonMin + " 分钟」重算全部 " + p.pe.length + " 节的结束时间。\n\n"
+                        + "手动改过的结束时间会被覆盖。", 13.5f, cText2, false);
+        tv.setLineSpacing(Ui.dp(4), 1f);
+        tv.setBackground(Ui.bg(Theme.fillSoft(), 14));
+        tv.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(14));
+        bs.body.addView(tv, Ui.full());
+        bs.addButton(this, "只改时长", false, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                S.save();
+                bs.dismiss();
+                if (onDone != null) onDone.run();
+            }
+        });
+        bs.addButton(this, "重算全部", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                for (int i = 0; i < p.pe.length; i++) p.pe[i] = Store.endFrom(p.ps[i], p.lessonMin);
+                S.save();
+                S.syncPlan();
+                bs.dismiss();
+                if (onDone != null) onDone.run();
+            }
+        });
+        bs.show();
     }
 
     /* ================= 软件内更新 ================= */
@@ -3763,31 +3841,16 @@ public class MainActivity extends Activity {
     }
 
     private void alert(String title, String msg) {
-        new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setMessage(msg)
-                .setPositiveButton("知道了", null)
-                .show();
+        BottomSheet.info(this, title, msg, "知道了");
     }
 
-    private AlertDialog busyDialog(String msg) {
-        LinearLayout box = Ui.row(this);
-        box.setPadding(Ui.dp(22), Ui.dp(20), Ui.dp(22), Ui.dp(20));
-        ProgressBar pb = new ProgressBar(this);
-        box.addView(pb, Ui.lp(Ui.dp(22), Ui.dp(22)));
-        TextView t = Ui.tv(this, msg, 14f, cText, false);
-        LinearLayout.LayoutParams lp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp.leftMargin = Ui.dp(14);
-        t.setLayoutParams(lp);
-        box.addView(t);
-        AlertDialog d = new AlertDialog.Builder(this).setView(box).setCancelable(false).create();
-        d.show();
-        return d;
+    private BottomSheet busyDialog(String msg) {
+        return BottomSheet.loading(this, msg);
     }
 
-    private void dismiss(AlertDialog d) {
+    private void dismiss(BottomSheet d) {
         try {
-            if (d != null && d.isShowing()) d.dismiss();
+            if (d != null) d.dismiss();
         } catch (Exception e) {
             /* 忽略 */
         }
@@ -4176,7 +4239,7 @@ public class MainActivity extends Activity {
         // 每次请求前兜一道：地址没有域名的话，先补好再发，别等报错
         repairSyncUrl();
         syncing = true;
-        final AlertDialog busy = silent ? null : busyDialog("正在获取课表…");
+        final BottomSheet busy = silent ? null : busyDialog("正在获取课表…");
         if (silent) hSub.setText("正在更新课表…");
         Net.Cb cb = new Net.Cb() {
             public void ok(String body) {
@@ -4533,55 +4596,48 @@ public class MainActivity extends Activity {
     /* ---------------- 应用自身更新 ---------------- */
 
     private void updateUrlDialog() {
-        LinearLayout box = Ui.col(this);
-        box.setPadding(Ui.dp(20), Ui.dp(2), Ui.dp(20), Ui.dp(2));
-        box.addView(smallLabel("更新源（GitHub 仓库或 version.json 地址）"));
+        final BottomSheet bs = BottomSheet.create(this, "更新源设置",
+                "支持填 GitHub 仓库或自定义 HTTPS version.json 地址，留空恢复默认源", false, true);
         final EditText e = field(S.updateUrl, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         e.setHint(Updater.DEFAULT_UPDATE_SOURCE);
         e.setSingleLine(true);
-        box.addView(e);
-        box.addView(noteText("支持直接填 GitHub 仓库（如 " + Updater.DEFAULT_UPDATE_SOURCE
-                + "，内置国内多线路免代理加速），或填自定义 HTTPS version.json 地址。留空则恢复默认源。"));
-
-        new AlertDialog.Builder(this)
-                .setTitle("更新源设置")
-                .setView(box)
-                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        String val = e.getText().toString().trim();
-                        S.updateUrl = val.length() == 0 ? Updater.DEFAULT_UPDATE_URL : val;
-                        S.save();
-                        toast("已保存");
-                        showTab(tab);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        bs.body.addView(e);
+        bs.body.addView(noteText("默认源：" + Updater.DEFAULT_UPDATE_SOURCE + "（内置国内多线路免代理加速）"));
+        bs.addButton(this, "取消", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        bs.addButton(this, "保存", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                String val = e.getText().toString().trim();
+                S.updateUrl = val.length() == 0 ? Updater.DEFAULT_UPDATE_URL : val;
+                S.save();
+                bs.dismiss();
+                toast("已保存更新源");
+                showTab(tab);
+            }
+        });
+        bs.show();
     }
 
     /** 网络自检：分别问系统 DNS 和公共 DNS，把卡在哪一步直接摊给用户看 */
     private void netCheck() {
         final String edu = Privacy.hostOf(S.syncUrl.length() > 0 ? S.syncUrl : S.eduBase);
         final String up = Privacy.hostOf(Updater.primaryCheckUrl(S.updateUrl));
-        final AlertDialog busy = busyDialog("正在自检…");
+        final BottomSheet busy = busyDialog("正在自检…");
         new Thread(new Runnable() {
             public void run() {
                 final String text = NetDiagnostics.dnsReport(edu, up);
                 runOnUiThread(new Runnable() {
                     public void run() {
                         dismiss(busy);
-                        new AlertDialog.Builder(MainActivity.this)
-                                .setTitle("网络自检")
-                                .setMessage(text)
-                                .setPositiveButton("再试一次更新", new DialogInterface.OnClickListener() {
-                                    public void onClick(DialogInterface d, int w) {
+                        BottomSheet.confirm(MainActivity.this, "网络自检", text,
+                                "关闭", "再试一次更新", false, new Runnable() {
+                                    public void run() {
                                         netRetried = false;
                                         Net.resetRoute();
                                         syncNow(false);
                                     }
-                                })
-                                .setNegativeButton("关闭", null)
-                                .show();
+                                });
                     }
                 });
             }
@@ -4593,7 +4649,7 @@ public class MainActivity extends Activity {
             S.updateUrl = Updater.DEFAULT_UPDATE_URL;
             S.save();
         }
-        final AlertDialog busy = busyDialog("正在检查新版本…");
+        final BottomSheet busy = busyDialog("正在检查新版本…");
         Updater.checkAsync(S.updateUrl, new Updater.CheckCb() {
             public void ok(Updater.Info info) {
                 dismiss(busy);
@@ -4663,14 +4719,11 @@ public class MainActivity extends Activity {
             return;
         }
         if (!Updater.canInstall(this)) {
-            new AlertDialog.Builder(this)
-                    .setTitle("需要允许安装应用")
-                    .setMessage("首次在 App 内更新，需要给「轻课表」打开「安装未知应用」权限，否则系统不会让你安装。")
-                    .setPositiveButton("去设置", new DialogInterface.OnClickListener() {
-                        public void onClick(DialogInterface d, int w) { Updater.openInstallSetting(MainActivity.this); }
-                    })
-                    .setNegativeButton("取消", null)
-                    .show();
+            BottomSheet.confirm(this, "需要允许安装应用",
+                    "首次在 App 内更新，需要给「轻课表」打开「安装未知应用」权限，否则系统不会让你安装。",
+                    "取消", "去设置", false, new Runnable() {
+                        public void run() { Updater.openInstallSetting(MainActivity.this); }
+                    });
             return;
         }
         final ScheduleDialogs.DownloadDialog pd =
@@ -4706,24 +4759,26 @@ public class MainActivity extends Activity {
 
     private void dataDialog() {
         final String json = S.exportJson();
-        LinearLayout col = Ui.col(this);
-        col.setPadding(Ui.dp(18), Ui.dp(8), Ui.dp(18), Ui.dp(4));
-        col.addView(Ui.tv(this, "复制下面这段保存，换手机时粘回来即可恢复。", 12f, cText3, false));
+        final BottomSheet bs = BottomSheet.create(this, "导出 / 导入数据",
+                "复制下方 JSON 完整备份，换机时粘贴回来即可一键恢复", true, true);
         final EditText e = field(json, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        e.setTextSize(10f);
+        e.setTextSize(10.5f);
         e.setMinLines(6);
-        col.addView(e);
-        new AlertDialog.Builder(this)
-                .setTitle("导出 / 导入")
-                .setView(col)
-                .setPositiveButton("复制", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) { copy(json); }
-                })
-                .setNeutralButton("粘贴导入", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) { importJson(e.getText().toString()); }
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+        e.setMaxLines(10);
+        bs.body.addView(e);
+        bs.addButton(this, "粘贴导入", false, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                bs.dismiss();
+                importJson(e.getText().toString());
+            }
+        });
+        bs.addButton(this, "复制备份", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                copy(json);
+                bs.dismiss();
+            }
+        });
+        bs.show();
     }
 
     private String clip() {
@@ -4801,12 +4856,11 @@ public class MainActivity extends Activity {
     }
 
     private void confirmClearLogin() {
-        new AlertDialog.Builder(this)
-                .setTitle("清除已保存的登录信息？")
-                .setMessage("会删掉：教务密码、学号、会话 Cookie 和网页登录痕迹。\n\n"
-                        + "课表、作息和设置不受影响。删掉之后「自动登录」要重新填一次密码。")
-                .setPositiveButton("清除", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
+        BottomSheet.confirm(this, "清除已保存的登录信息？",
+                "会删掉：教务密码、学号、会话 Cookie 和网页登录痕迹。\n\n"
+                        + "课表、作息和设置不受影响。删掉之后「自动登录」要重新填一次密码。",
+                "取消", "确认清除", true, new Runnable() {
+                    public void run() {
                         SecureStore.clear(MainActivity.this, "edu_pwd");
                         SecureStore.clear(MainActivity.this, Store.SK_HEADER);
                         SecureStore.clear(MainActivity.this, Store.SK_ACCOUNT);
@@ -4819,9 +4873,7 @@ public class MainActivity extends Activity {
                         toast("已清除登录信息");
                         showTab(tab);
                     }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                });
     }
 
     /**
@@ -4829,41 +4881,29 @@ public class MainActivity extends Activity {
      * 保留点「取消」的退路，输入不对就只提示、不关窗、不删任何东西。
      */
     private void confirmWipe() {
-        final EditText input = new EditText(this);
+        final BottomSheet bs = BottomSheet.create(this, "清除全部本地数据？",
+                "课表、作息、设置与已保存凭据会全部清空且无法撤销", false, true);
+        final EditText input = field("", InputType.TYPE_CLASS_TEXT);
         input.setSingleLine(true);
-        input.setHint("在这里输入「清除」");
-        input.setInputType(InputType.TYPE_CLASS_TEXT);
-        FrameLayout box = new FrameLayout(this);
-        box.setPadding(Ui.dp(22), Ui.dp(6), Ui.dp(22), 0);
-        box.addView(input, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        input.setHint("请输入「清除」两个字确认");
+        bs.body.addView(input);
 
-        final AlertDialog d = new AlertDialog.Builder(this)
-                .setTitle("清除全部本地数据？")
-                .setMessage("课表、作息方案、字号设置、学号密码、会话 Cookie 会全部删除，"
-                        + "App 回到刚装好的样子。\n\n这个操作没法撤销。确定请输入「清除」。")
-                .setView(box)
-                .setPositiveButton("全部清除", null)
-                .setNegativeButton("取消", null)
-                .create();
-        d.setOnShowListener(new DialogInterface.OnShowListener() {
-            public void onShow(DialogInterface dlg) {
-                d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(
-                        new View.OnClickListener() {
-                            public void onClick(View v) {
-                                if (!"清除".equals(input.getText().toString().trim())) {
-                                    toast("要输入「清除」两个字才会删");
-                                    return;
-                                }
-                                d.dismiss();
-                                S.wipeAll();
-                                toast("已清除");
-                                recreate();
-                            }
-                        });
+        bs.addButton(this, "取消", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        bs.addButton(this, "全部清除", true, true, new View.OnClickListener() {
+            public void onClick(View v) {
+                if (!"清除".equals(input.getText().toString().trim())) {
+                    toast("要输入「清除」两个字才会删");
+                    return;
+                }
+                bs.dismiss();
+                S.wipeAll();
+                toast("已清除");
+                recreate();
             }
         });
-        d.show();
+        bs.show();
     }
 
     private void privacyDialog() {

@@ -616,30 +616,19 @@ public class ScheduleDialogs {
         nlp.topMargin = Ui.dp(10);
         bs.body.addView(etNote, nlp);
 
-        final LinearLayout cancelHost = Ui.col(a);
+        View swRow = BottomSheet.switchRow(a,
+                "本周已标记停课", "标记本周停课",
+                "今日页、桌面卡片与课前提醒将跳过本节课",
+                "仅本周划掉不计入进度与提醒，不影响后续周次",
+                cancelState[0],
+                new BottomSheet.OnSwitchChange() {
+                    public void onChange(boolean checked) {
+                        cancelState[0] = checked;
+                    }
+                });
         LinearLayout.LayoutParams clp = Ui.full();
         clp.topMargin = Ui.dp(10);
-        bs.body.addView(cancelHost, clp);
-
-        final Runnable[] renderCancel = new Runnable[1];
-        renderCancel[0] = new Runnable() {
-            public void run() {
-                cancelHost.removeAllViews();
-                cancelHost.addView(BottomSheet.optionRow(a,
-                        cancelState[0] ? "本周已标记停课" : "标记本周停课",
-                        cancelState[0]
-                                ? "今日页、桌面卡片与课前提醒将跳过本节课（点此取消）"
-                                : "仅本周划掉不计入进度与提醒，不影响后续周次",
-                        cancelState[0],
-                        new View.OnClickListener() {
-                            public void onClick(View v) {
-                                cancelState[0] = !cancelState[0];
-                                renderCancel[0].run();
-                            }
-                        }));
-            }
-        };
-        renderCancel[0].run();
+        bs.body.addView(swRow, clp);
 
         if (hasExisting) {
             bs.addButton(a, "恢复原状", false, true, new View.OnClickListener() {

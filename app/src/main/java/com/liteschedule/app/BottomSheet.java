@@ -1,9 +1,12 @@
 package com.liteschedule.app;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -11,58 +14,67 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.animation.PathInterpolator;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 /**
  * 零依赖纯原生底部抽屉（Bottom Sheet）：
  * - 统一全机型弹窗风格（顶部拖拽把手、大圆角、柔和底栏按钮）
- * - 完整物理闭环：上滑淡入、下滑退场、按住顶部拖拽直接关闭
+ * - 完整物理闭环：上滑淡入、下滑退场、背景蒙层 1:1 实时联动透明度、跟手下拉关闭
+ * - 内置零依赖原生感胶囊滑块开关（SwitchPill）
  */
 public class BottomSheet {
 
     private static final PathInterpolator EASE = new PathInterpolator(0.2f, 0f, 0f, 1f);
 
+    public interface OnSwitchChange {
+        void onChange(boolean checked);
+    }
+
     public final Dialog dialog;
     public final LinearLayout body;
+    private final View scrim;
     private final LinearLayout sheet;
     private final LinearLayout footer;
     private final boolean cancelable;
+    private final float maxDim;
     private boolean dismissing = false;
 
     private BottomSheet(Activity a, String title, String subtitle, boolean scrollable, final boolean cancelable) {
         this.cancelable = cancelable;
+        this.maxDim = Theme.dark() ? 0.60f : 0.40f;
         dialog = new Dialog(a) {
             @Override
             public void onBackPressed() {
                 if (cancelable) BottomSheet.this.dismiss();
-            }
-
-            @Override
-            public boolean onTouchEvent(MotionEvent event) {
-                if (cancelable && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                    int[] loc = new int[2];
-                    sheet.getLocationOnScreen(loc);
-                    if (event.getRawY() < loc[1]) {
-                        BottomSheet.this.dismiss();
-                        return true;
-                    }
-                }
-                return super.onTouchEvent(event);
             }
         };
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setCancelable(cancelable);
         dialog.setCanceledOnTouchOutside(false);
 
-        LinearLayout container = Ui.col(a);
-        container.setGravity(Gravity.BOTTOM);
-        container.setBackgroundColor(Color.TRANSPARENT);
+        FrameLayout root = new FrameLayout(a);
+        root.setBackgroundColor(Color.TRANSPARENT);
+
+        // 全屏半透背景遮罩：与抽屉上滑/下滑/跟手拖拽 1:1 同步联动透明度
+        scrim = new View(a);
+        scrim.setBackgroundColor(Color.BLACK);
+        scrim.setAlpha(0f);
+        scrim.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (cancelable) BottomSheet.this.dismiss();
+            }
+        });
+        root.addView(scrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         sheet = Ui.col(a);
         sheet.setBackground(Ui.bgRadii(Theme.card(), 24, 24, 0, 0));
         sheet.setPadding(Ui.dp(20), Ui.dp(8), Ui.dp(20), Ui.dp(20));
+        sheet.setClickable(true);
 
         // 顶部拖拽区：把手 + 标题（支持按住往下拖直接关闭）
         LinearLayout dragHeader = Ui.colFull(a);
@@ -121,15 +133,20 @@ public class BottomSheet {
         flp.topMargin = Ui.dp(18);
         sheet.addView(footer, flp);
 
-        container.addView(sheet, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        dialog.setContentView(container);
+        FrameLayout.LayoutParams shLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        shLp.gravity = Gravity.BOTTOM;
+        root.addView(sheet, shLp);
+        dialog.setContentView(root);
 
         Window w = dialog.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
             w.setGravity(Gravity.BOTTOM);
-            w.setDimAmount(Theme.dark() ? 0.62f : 0.42f);
+            w.setDimAmount(0f);
+            w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            w.setStatusBarColor(Color.TRANSPARENT);
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
     }
@@ -146,16 +163,20 @@ public class BottomSheet {
                         startY = e.getRawY();
                         startAt = System.currentTimeMillis();
                         sheet.animate().cancel();
+                        scrim.animate().cancel();
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         float dy = e.getRawY() - startY;
                         if (dy > 0f) {
                             sheet.setTranslationY(dy);
                             float h = Math.max(Ui.dp(200), sheet.getHeight());
-                            sheet.setAlpha(Math.max(0.35f, 1f - dy / (h * 1.4f)));
+                            float progress = Math.min(1f, dy / h);
+                            sheet.setAlpha(Math.max(0.35f, 1f - progress * 0.65f));
+                            scrim.setAlpha(maxDim * Math.max(0f, 1f - progress));
                         } else {
                             // 向上拉给予轻阻尼，手感更物理
                             sheet.setTranslationY(dy * 0.14f);
+                            scrim.setAlpha(maxDim);
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
@@ -168,6 +189,8 @@ public class BottomSheet {
                             dismiss();
                         } else {
                             sheet.animate().translationY(0f).alpha(1f)
+                                    .setDuration(180L).setInterpolator(EASE).withLayer().start();
+                            scrim.animate().alpha(maxDim)
                                     .setDuration(180L).setInterpolator(EASE).start();
                         }
                         return true;
@@ -184,6 +207,54 @@ public class BottomSheet {
 
     public static BottomSheet create(Activity a, String title, String subtitle, boolean scrollable, boolean cancelable) {
         return new BottomSheet(a, title, subtitle, scrollable, cancelable);
+    }
+
+    /** 统一风格的确认底部抽屉（替代系统 AlertDialog） */
+    public static BottomSheet confirm(Activity a, String title, String message,
+                                      String cancelText, String okText, boolean danger,
+                                      final Runnable onOk) {
+        final BottomSheet bs = create(a, title, null, true, true);
+        if (message != null && message.length() > 0) {
+            TextView tv = Ui.tv(a, message, 13.5f, Theme.text2(), false);
+            tv.setLineSpacing(Ui.dp(4), 1f);
+            tv.setBackground(Ui.bg(Theme.fillSoft(), 14));
+            tv.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(14));
+            bs.body.addView(tv, Ui.full());
+        }
+        if (cancelText != null && cancelText.length() > 0) {
+            bs.addButton(a, cancelText, false, false, new View.OnClickListener() {
+                public void onClick(View v) { bs.dismiss(); }
+            });
+        }
+        bs.addButton(a, okText, true, danger, new View.OnClickListener() {
+            public void onClick(View v) {
+                bs.dismiss();
+                if (onOk != null) onOk.run();
+            }
+        });
+        bs.show();
+        return bs;
+    }
+
+    /** 统一风格的信息提示抽屉 */
+    public static BottomSheet info(Activity a, String title, String message, String okText) {
+        return confirm(a, title, message, null, okText != null ? okText : "知道了", false, null);
+    }
+
+    /** 统一风格的加载中底部抽屉 */
+    public static BottomSheet loading(Activity a, String message) {
+        BottomSheet bs = create(a, null, null, false, false);
+        LinearLayout row = Ui.rowFull(a);
+        row.setPadding(Ui.dp(4), Ui.dp(8), Ui.dp(4), Ui.dp(8));
+        ProgressBar pb = new ProgressBar(a);
+        row.addView(pb, Ui.lp(Ui.dp(26), Ui.dp(26)));
+        TextView tv = Ui.tv(a, message, 14.5f, Theme.text(), true);
+        LinearLayout.LayoutParams tlp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.leftMargin = Ui.dp(14);
+        row.addView(tv, tlp);
+        bs.body.addView(row);
+        bs.show();
+        return bs;
     }
 
     /** 往底栏添加一个等宽胶囊按钮（primary=true 走主题强调色，danger=true 走警示色，否则次要柔和底） */
@@ -243,11 +314,135 @@ public class BottomSheet {
         return row;
     }
 
+    /** 往列表区加一行原地丝滑切换的开关行（零重建闪烁） */
+    public static View switchRow(Activity a, final String titleOn, final String titleOff,
+                                 final String subOn, final String subOff,
+                                 boolean initialOn, final OnSwitchChange cb) {
+        final boolean[] state = new boolean[]{initialOn};
+        final LinearLayout row = Ui.rowFull(a);
+        row.setBackground(Ui.bg(initialOn ? Theme.accentSoft() : Theme.fillSoft(), 14));
+        row.setPadding(Ui.dp(14), Ui.dp(13), Ui.dp(14), Ui.dp(13));
+
+        LinearLayout left = Ui.col(a);
+        final TextView tvTitle = Ui.tv(a, initialOn ? titleOn : titleOff, 14.5f,
+                initialOn ? Theme.accent() : Theme.text(), true);
+        left.addView(tvTitle);
+        final TextView tvSub = Ui.tv(a, initialOn ? subOn : subOff, 12f, Theme.text3(), false);
+        LinearLayout.LayoutParams slp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Ui.dp(2);
+        left.addView(tvSub, slp);
+        row.addView(left, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final SwitchPill sw = new SwitchPill(a, initialOn);
+        LinearLayout.LayoutParams swLp = Ui.lp(Ui.dp(44), Ui.dp(26));
+        swLp.leftMargin = Ui.dp(12);
+        row.addView(sw, swLp);
+
+        LinearLayout.LayoutParams rlp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.bottomMargin = Ui.dp(8);
+        row.setLayoutParams(rlp);
+        row.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                Fx.haptic(v);
+                state[0] = !state[0];
+                boolean on = state[0];
+                sw.setChecked(on, true);
+                row.setBackground(Ui.bg(on ? Theme.accentSoft() : Theme.fillSoft(), 14));
+                tvTitle.setText(on ? titleOn : titleOff);
+                tvTitle.setTextColor(on ? Theme.accent() : Theme.text());
+                tvSub.setText(on ? subOn : subOff);
+                if (cb != null) cb.onChange(on);
+            }
+        });
+        Fx.press(row);
+        return row;
+    }
+
+    /** 零依赖原生感胶囊滑块开关（轨道渐变 + 白色圆点 190ms 丝滑滑动） */
+    public static class SwitchPill extends FrameLayout {
+        private final GradientDrawable track;
+        private final View thumb;
+        private final float travel;
+        private float progress;
+        private boolean checked;
+        private ValueAnimator anim;
+
+        public SwitchPill(Context c, boolean initialOn) {
+            super(c);
+            this.checked = initialOn;
+            this.progress = initialOn ? 1f : 0f;
+            this.travel = Ui.dp(18);
+            this.track = new GradientDrawable();
+            this.track.setShape(GradientDrawable.RECTANGLE);
+            this.track.setCornerRadius(Ui.dp(13));
+            setBackground(track);
+
+            thumb = new View(c);
+            thumb.setBackground(Ui.bg(Color.WHITE, 10));
+            thumb.setElevation(Ui.dp(1.5f));
+            FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(Ui.dp(20), Ui.dp(20));
+            tlp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+            tlp.leftMargin = Ui.dp(3);
+            addView(thumb, tlp);
+            applyVisual(progress);
+        }
+
+        public boolean isChecked() {
+            return checked;
+        }
+
+        public void setChecked(boolean on, boolean animate) {
+            checked = on;
+            float target = on ? 1f : 0f;
+            if (anim != null) anim.cancel();
+            if (!animate) {
+                progress = target;
+                applyVisual(progress);
+                return;
+            }
+            anim = ValueAnimator.ofFloat(progress, target);
+            anim.setDuration(190L);
+            anim.setInterpolator(EASE);
+            anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                public void onAnimationUpdate(ValueAnimator an) {
+                    progress = (Float) an.getAnimatedValue();
+                    applyVisual(progress);
+                }
+            });
+            anim.start();
+        }
+
+        private void applyVisual(float p) {
+            int offCol = Theme.c("#D4D9E1", "#353B45");
+            int onCol = Theme.accent();
+            int col = blendColor(offCol, onCol, p);
+            track.setColor(col);
+            thumb.setTranslationX(travel * p);
+            float bump = 1f + 0.08f * (float) Math.sin(p * Math.PI);
+            thumb.setScaleX(bump);
+            thumb.setScaleY(bump);
+        }
+
+        private static int blendColor(int c0, int c1, float t) {
+            int a = Math.round(Color.alpha(c0) + (Color.alpha(c1) - Color.alpha(c0)) * t);
+            int r = Math.round(Color.red(c0) + (Color.red(c1) - Color.red(c0)) * t);
+            int g = Math.round(Color.green(c0) + (Color.green(c1) - Color.green(c0)) * t);
+            int b = Math.round(Color.blue(c0) + (Color.blue(c1) - Color.blue(c0)) * t);
+            return Color.argb(a, r, g, b);
+        }
+    }
+
     public void show() {
         dismissing = false;
+        scrim.setAlpha(0f);
         sheet.setAlpha(0f);
-        sheet.setTranslationY(Ui.dp(42));
+        sheet.setTranslationY(Ui.dp(56));
         dialog.show();
+        scrim.animate()
+                .alpha(maxDim)
+                .setDuration(220L)
+                .setInterpolator(EASE)
+                .start();
         sheet.animate()
                 .alpha(1f)
                 .translationY(0f)
@@ -262,6 +457,12 @@ public class BottomSheet {
         if (!dialog.isShowing()) return;
         dismissing = true;
         float targetY = Math.max(Ui.dp(96), sheet.getHeight() * 0.45f);
+        scrim.animate().cancel();
+        scrim.animate()
+                .alpha(0f)
+                .setDuration(175L)
+                .setInterpolator(EASE)
+                .start();
         sheet.animate().cancel();
         sheet.animate()
                 .translationY(targetY)
