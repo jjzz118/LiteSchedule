@@ -869,19 +869,41 @@ public class MainActivity extends Activity {
         todayHost.setClipChildren(false);
         todayHost.setClipToPadding(false);
 
-        FrameLayout stripCard = new FrameLayout(this);
-        stripCard.setBackground(Ui.bg(cCard, 18, 1, Theme.c("#0D000000", "#1CFFFFFF")));
-        stripCard.setElevation(Ui.dp(1));
-        stripCard.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
-
+        final LinearLayout stripBar = Ui.row(this);
         // 注意：stripPill 不设 elevation，保持与 stripBar 同层（Z=0），确保文字稳稳绘制在滑块上方
         final View stripPill = new View(this);
         stripPill.setBackground(Ui.bg(cAccent, 13));
-        stripPill.setVisibility(View.INVISIBLE);
-        stripCard.addView(stripPill, new FrameLayout.LayoutParams(
-                Ui.dp(42), ViewGroup.LayoutParams.MATCH_PARENT));
+        final boolean[] pillReady = new boolean[]{false};
+        final int[] lastBarW = new int[]{0};
+        final int[] swapSerial = new int[]{0};
 
-        final LinearLayout stripBar = Ui.row(this);
+        FrameLayout stripCard = new FrameLayout(this) {
+            @Override
+            protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+                super.onLayout(changed, left, top, right, bottom);
+                LinearLayout activeCell = dayCells[curDowRef[0] - 1];
+                int barW = stripBar.getWidth();
+                int barH = stripBar.getHeight();
+                if (activeCell != null && activeCell.getWidth() > 0 && barH > 0) {
+                    int padL = getPaddingLeft();
+                    int padT = getPaddingTop();
+                    // 直接在 onLayout 内按格子像素摆放滑块基准框，不触发二次 requestLayout，不打断滑行动画
+                    stripPill.layout(padL, padT, padL + activeCell.getWidth(), padT + barH);
+                    if (!pillReady[0] || barW != lastBarW[0]) {
+                        pillReady[0] = true;
+                        lastBarW[0] = barW;
+                        stripPill.animate().cancel();
+                        stripPill.setTranslationX(activeCell.getLeft());
+                    }
+                }
+            }
+        };
+        stripCard.setBackground(Ui.bg(cCard, 18, 1, Theme.c("#0D000000", "#1CFFFFFF")));
+        stripCard.setElevation(Ui.dp(1));
+        stripCard.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+        stripCard.addView(stripPill, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         for (int d = 1; d <= 7; d++) {
             final int dayNum = d;
             final int idx = d - 1;
@@ -902,7 +924,7 @@ public class MainActivity extends Activity {
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
             cell.setPadding(0, Ui.dp(7), 0, Ui.dp(7));
 
-            TextView tvDay = Ui.tv(this, Store.DAY_SHORT[idx], 10.5f, cText3, false);
+            TextView tvDay = Ui.tv(this, Store.DAY_SHORT[idx], 10.5f, cText3, true);
             tvDay.setGravity(Gravity.CENTER);
             cell.addView(tvDay);
 
@@ -942,7 +964,7 @@ public class MainActivity extends Activity {
                                 .start();
                     }
                     updateTodayHeader(nc, w, realDow, dayNum, true);
-                    swapTodayContent(todayHost, now, w, realDow, dayNum, nowMin, dir,
+                    swapTodayContent(todayHost, swapSerial, now, w, realDow, dayNum, nowMin, dir,
                             new Runnable() {
                                 public void run() {
                                     if (curDowRef[0] != realDow) {
@@ -957,27 +979,6 @@ public class MainActivity extends Activity {
         }
         stripCard.addView(stripBar, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        stripBar.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
-            @Override
-            public void onLayoutChange(View v, int l, int t, int r, int b,
-                                       int ol, int ot, int or, int ob) {
-                LinearLayout activeCell = dayCells[curDowRef[0] - 1];
-                int hPx = b - t;
-                if (activeCell != null && activeCell.getWidth() > 0 && hPx > 0) {
-                    int wCell = activeCell.getWidth();
-                    ViewGroup.LayoutParams lp = stripPill.getLayoutParams();
-                    if (lp.width != wCell || lp.height != hPx) {
-                        lp.width = wCell;
-                        lp.height = hPx;
-                        stripPill.setLayoutParams(lp);
-                    }
-                    stripPill.setTranslationX(activeCell.getLeft());
-                    if (stripPill.getVisibility() != View.VISIBLE) {
-                        stripPill.setVisibility(View.VISIBLE);
-                    }
-                }
-            }
-        });
         styleDayStrip(dayCells, dayTvDay, dayTvNum, dayDots, realDow, initialDow);
         LinearLayout.LayoutParams sblp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         sblp.bottomMargin = Ui.dp(12);
@@ -1024,25 +1025,44 @@ public class MainActivity extends Activity {
             else cells[i].setBackground(null);
 
             tvDay[i].setTextColor(sel ? Theme.accentOn() : (isToday ? cAccent : cText3));
-            tvDay[i].setTypeface(sel || isToday ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             tvNum[i].setTextColor(sel ? Theme.accentOn() : (isToday ? cAccent : cText));
             dots[i].setBackground(Ui.bg(sel ? Theme.accentOn() : cAccent, 2));
         }
     }
 
-    private void swapTodayContent(final FrameLayout host, Date now, int w, int realDow, int showDow,
-                                  int nowMin, int dir, Runnable backToToday) {
+    private void swapTodayContent(final FrameLayout host, final int[] serialRef, Date now, int w,
+                                  int realDow, int showDow, int nowMin, int dir, Runnable backToToday) {
         stopLivePulse();
-        while (host.getChildCount() > 1) host.removeViewAt(host.getChildCount() - 1);
+        // 快速连点多个日期时，保留最新的一个子视图作 old，其余旧残影立即取消动画并移除
+        while (host.getChildCount() > 1) {
+            View stale = host.getChildAt(0);
+            stale.animate().cancel();
+            host.removeViewAt(0);
+        }
         final View old = host.getChildCount() > 0 ? host.getChildAt(0) : null;
+        if (old != null) {
+            old.animate().cancel();
+            old.setAlpha(1f);
+            old.setTranslationX(0f);
+            old.setClickable(false);
+        }
         final View next = buildTodayContent(now, w, realDow, showDow, nowMin, true, backToToday);
         host.addView(next, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final int seq = ++serialRef[0];
         if (old != null) {
             float shift = getResources().getDisplayMetrics().widthPixels * 0.08f;
             Fx.swap(old, next, dir, shift, 210L, new Runnable() {
                 public void run() {
                     if (old.getParent() == host) host.removeView(old);
+                    if (seq == serialRef[0]) {
+                        while (host.getChildCount() > 1) {
+                            View extra = host.getChildAt(0);
+                            if (extra == next) break;
+                            extra.animate().cancel();
+                            host.removeViewAt(0);
+                        }
+                    }
                 }
             });
         }
@@ -1111,13 +1131,17 @@ public class MainActivity extends Activity {
                         + (r0.length() > 0 ? (" · " + r0) : ""));
             }
             TextView backToday = Ui.tv(this, "回到今天 ›", 12f, cAccent, true);
+            backToday.setBackground(Ui.bg(Theme.accentSoft(), 8));
+            backToday.setPadding(Ui.dp(10), Ui.dp(5), Ui.dp(10), Ui.dp(5));
             LinearLayout.LayoutParams btlp = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             btlp.topMargin = Ui.dp(10);
             backToday.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
+                    Fx.haptic(v);
                     if (backToToday != null) backToToday.run();
                 }
             });
+            Fx.press(backToday);
             hc.addView(backToday, btlp);
         } else if (live != null) {
             heroCourse = live;
