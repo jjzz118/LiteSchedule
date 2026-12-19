@@ -1033,39 +1033,26 @@ public class MainActivity extends Activity {
     private void swapTodayContent(final FrameLayout host, final int[] serialRef, Date now, int w,
                                   int realDow, int showDow, int nowMin, int dir, Runnable backToToday) {
         stopLivePulse();
-        // 快速连点多个日期时，保留最新的一个子视图作 old，其余旧残影立即取消动画并移除
-        while (host.getChildCount() > 1) {
-            View stale = host.getChildAt(0);
-            stale.animate().cancel();
-            host.removeViewAt(0);
+        ++serialRef[0];
+        // 先彻底移除上一天的全部卡片，绝不让两天卡片叠在同一个 FrameLayout 里产生残影
+        for (int i = 0; i < host.getChildCount(); i++) {
+            host.getChildAt(i).animate().cancel();
         }
-        final View old = host.getChildCount() > 0 ? host.getChildAt(0) : null;
-        if (old != null) {
-            old.animate().cancel();
-            old.setAlpha(1f);
-            old.setTranslationX(0f);
-            old.setClickable(false);
-        }
+        host.removeAllViews();
+
         final View next = buildTodayContent(now, w, realDow, showDow, nowMin, true, backToToday);
         host.addView(next, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        final int seq = ++serialRef[0];
-        if (old != null) {
-            float shift = getResources().getDisplayMetrics().widthPixels * 0.08f;
-            Fx.swap(old, next, dir, shift, 210L, new Runnable() {
-                public void run() {
-                    if (old.getParent() == host) host.removeView(old);
-                    if (seq == serialRef[0]) {
-                        while (host.getChildCount() > 1) {
-                            View extra = host.getChildAt(0);
-                            if (extra == next) break;
-                            extra.animate().cancel();
-                            host.removeViewAt(0);
-                        }
-                    }
-                }
-            });
-        }
+        float shift = dir * Ui.dp(12);
+        next.setAlpha(0.25f);
+        next.setTranslationX(shift);
+        next.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setDuration(165L)
+                .setInterpolator(Fx.EASE)
+                .withLayer()
+                .start();
     }
 
     private View buildTodayContent(final Date now, final int w, final int realDow, final int showDow,
