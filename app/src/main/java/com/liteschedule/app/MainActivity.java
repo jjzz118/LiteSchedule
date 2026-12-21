@@ -1,7 +1,6 @@
 package com.liteschedule.app;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.app.TimePickerDialog;
 import android.appwidget.AppWidgetManager;
@@ -853,6 +852,7 @@ public class MainActivity extends Activity {
         });
 
         ScrollView sv = new ScrollView(this);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         sv.setClipToPadding(false);
         sv.setClipChildren(false);
         LinearLayout col = Ui.col(this);
@@ -1165,9 +1165,32 @@ public class MainActivity extends Activity {
             addTitle(hc, "现在没有课");
             addMeta(hc, "不在学期范围内，去设置里调整第 1 周日期");
         } else if (!isRealToday) {
-            String dayTag = (showDow == realDow + 1) ? "明天" : Store.DAY_NAME[showDow - 1];
+            String dayTag = (showDow == realDow + 1) ? "明天安排"
+                    : (showDow == realDow - 1 ? "昨天回顾" : (Store.DAY_NAME[showDow - 1] + "安排"));
             if (overrideRule != null) dayTag = dayTag + " · " + Store.overrideLabel(overrideRule);
-            addPill(hc, dayTag, "#EAF0FD", "#2C5FCE", "#1C2A44", "#7FA6FF");
+
+            LinearLayout topRow = Ui.rowFull(this);
+            int pillCol = (firstActive != null)
+                    ? Theme.course(Color.parseColor(firstActive.color))
+                    : Theme.c("#6B7280", "#9AA0A8");
+            TextView pill = Ui.tv(this, dayTag, 11.5f, pillCol, true);
+            pill.setBackground(Ui.bg(0x00000000, 9, 1f, Theme.soften(pillCol, Theme.PILL_LINE_ALPHA)));
+            pill.setPadding(Ui.dp(12), Ui.dp(5), Ui.dp(12), Ui.dp(5));
+            topRow.addView(pill, Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            topRow.addView(new View(this), Ui.lp(0, 1, 1f));
+
+            TextView backToday = Ui.tv(this, "回到今天 ›", 12f, cText2, true);
+            backToday.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(2), Ui.dp(6));
+            backToday.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    Fx.haptic(v);
+                    if (backToToday != null) backToToday.run();
+                }
+            });
+            Fx.press(backToday);
+            topRow.addView(backToday);
+            hc.addView(topRow);
+
             if (activeCount == 0) {
                 addTitle(hc, list.isEmpty() ? "全天无课" : "本周已停课");
                 addMeta(hc, "这天可以自由安排");
@@ -1178,19 +1201,6 @@ public class MainActivity extends Activity {
                 addMeta(hc, "第一节  " + S.timeText(heroCourse) + "  " + heroCourse.name
                         + (r0.length() > 0 ? (" · " + r0) : ""));
             }
-            TextView backToday = Ui.tv(this, "回到今天 ›", 12f, cAccent, true);
-            backToday.setBackground(Ui.bg(Theme.accentSoft(), 8));
-            backToday.setPadding(Ui.dp(10), Ui.dp(5), Ui.dp(10), Ui.dp(5));
-            LinearLayout.LayoutParams btlp = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            btlp.topMargin = Ui.dp(10);
-            backToday.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    Fx.haptic(v);
-                    if (backToToday != null) backToToday.run();
-                }
-            });
-            Fx.press(backToday);
-            hc.addView(backToday, btlp);
         } else if (live != null) {
             heroCourse = live;
             int s = S.startMin(live), e = S.endMin(live);
@@ -1602,6 +1612,7 @@ public class MainActivity extends Activity {
 
     private void addMeta(LinearLayout parent, String text) {
         TextView m = Ui.tv(this, text, 13f, cText2, false);
+        m.setFontFeatureSettings("tnum");
         m.setLineSpacing(Ui.dp(4), 1f);
         LinearLayout.LayoutParams lp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = Ui.dp(7);
@@ -2114,6 +2125,7 @@ public class MainActivity extends Activity {
         });
 
         ScrollView sv = new ScrollView(this);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         sv.setClipToPadding(false);
         LinearLayout col = Ui.col(this);
         col.setPadding(Ui.dp(16), Ui.dp(6), Ui.dp(16), Ui.dp(48));
@@ -3990,52 +4002,60 @@ public class MainActivity extends Activity {
         final int[] pick = {0};
         for (int i = 0; i < codes.length; i++) if (S.eduXqm == codes[i]) pick[0] = i;
 
-        final TextView tTerm = Ui.tv(this, termName(String.valueOf(codes[pick[0]])), 13f, cAccent, true);
-        tTerm.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));
+        final TextView tTerm = Ui.tv(this, termName(String.valueOf(codes[pick[0]])) + " ▾", 13.5f, cAccent, true);
+        tTerm.setBackground(Ui.bg(Theme.accentSoft(), 10));
+        tTerm.setPadding(Ui.dp(12), Ui.dp(11), Ui.dp(12), Ui.dp(11));
         row.addView(tTerm);
         tTerm.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
+                Fx.haptic(v);
                 final String[] items = {"第一学期（秋）", "第二学期（春）", "第三学期（夏）"};
-                new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("选哪个学期")
-                        .setItems(items, new DialogInterface.OnClickListener() {
-                            public void onClick(DialogInterface d, int w) {
-                                pick[0] = w;
-                                tTerm.setText(items[w]);
-                            }
-                        })
-                        .show();
+                final BottomSheet tbs = BottomSheet.create(MainActivity.this, "选择学期", null, false, true);
+                for (int i = 0; i < items.length; i++) {
+                    final int wi = i;
+                    tbs.body.addView(BottomSheet.optionRow(MainActivity.this, items[i], "", pick[0] == wi,
+                            new View.OnClickListener() {
+                                public void onClick(View v2) {
+                                    pick[0] = wi;
+                                    tTerm.setText(termName(String.valueOf(codes[wi])) + " ▾");
+                                    tbs.dismiss();
+                                }
+                            }));
+                }
+                tbs.show();
             }
         });
+        Fx.press(tTerm);
         box.addView(row);
 
         box.addView(noteText("提示：登录页若要求验证码，就在弹出的网页里自己填，填完进到首页就会自动抓课表。"));
 
-        ScrollView sv = new ScrollView(this);
-        sv.addView(box);
-
-        new AlertDialog.Builder(this)
-                .setTitle("从教务系统导入")
-                .setView(sv)
-                .setPositiveButton("打开并登录", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        String u = eUrl.getText().toString().trim();
-                        if (!u.startsWith("http")) {
-                            toast("这不像一个网址，要 http:// 或 https:// 开头");
-                            return;
-                        }
-                        int y = 0;
-                        try {
-                            y = Integer.parseInt(eYear.getText().toString().trim());
-                        } catch (Exception ex) {
-                            toast("学年要填四位数字，比如 2026");
-                            return;
-                        }
-                        startSchool(u, y, codes[pick[0]]);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        final BottomSheet bs = BottomSheet.create(this, "从教务系统导入",
+                "登录一次学校教务，自动抓取完整课表与周次", true, true);
+        box.setPadding(0, 0, 0, 0);
+        bs.body.addView(box);
+        bs.addButton(this, "取消", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        bs.addButton(this, "打开并登录", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                String u = eUrl.getText().toString().trim();
+                if (!u.startsWith("http")) {
+                    toast("这不像一个网址，要 http:// 或 https:// 开头");
+                    return;
+                }
+                int y = 0;
+                try {
+                    y = Integer.parseInt(eYear.getText().toString().trim());
+                } catch (Exception ex) {
+                    toast("学年要填四位数字，比如 2026");
+                    return;
+                }
+                bs.dismiss();
+                startSchool(u, y, codes[pick[0]]);
+            }
+        });
+        bs.show();
     }
 
     private int thisYear() {
@@ -4130,25 +4150,43 @@ public class MainActivity extends Activity {
         final String warn = KcbJson.suspicious(list);
         final String diag = Privacy.redact("【课表解析诊断】\n" + KcbJson.describe(resp));
 
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle(warn == null ? "导入成功" : "导入完成，但可能不对")
-                .setPositiveButton("开启自动登录", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) { autoLoginDialog(); }
-                })
-                .setNegativeButton("先这样", null);
-        if (warn == null) {
-            b.setMessage("抓到 " + list.size() + " 门课，并且记住了这个接口和登录状态。\n\n"
-                    + "注意：教务的登录态几小时到几天就会过期，过期后自动更新会一直失败。"
-                    + "填一次学号密码开启「自动登录」，以后每次打开都会自动重新登录再取课表。");
-        } else {
-            b.setMessage("抓到 " + list.size() + " 门课，但看着不对：" + warn + "。\n\n"
-                    + "点「复制诊断」把识别结果发我，我照着改解析。\n"
-                    + "（接口地址和内容都在里面，不含密码。）");
-            b.setNeutralButton("复制诊断", new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) { copy(diag); }
+        final BottomSheet bs = BottomSheet.create(this,
+                warn == null ? "导入成功" : "导入完成，但可能不对",
+                "已同步 " + list.size() + " 门课到本地", true, true);
+        String msg = warn == null
+                ? ("抓到 " + list.size() + " 门课，并且记住了这个接口和登录状态。\n\n"
+                        + "教务登录态通常几小时到几天就会过期；填一次学号密码开启「自动登录」，"
+                        + "以后每次打开 App 都会自动重新登录再取课表。")
+                : ("抓到 " + list.size() + " 门课，但看着不对：" + warn + "。\n\n"
+                        + "可以复制脱敏诊断信息排查解析问题（不含密码）。");
+        TextView tvMsg = Ui.tv(this, msg, 13.5f, cText2, false);
+        tvMsg.setLineSpacing(Ui.dp(4), 1f);
+        tvMsg.setBackground(Ui.bg(Theme.fillSoft(), 14));
+        tvMsg.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(14));
+        bs.body.addView(tvMsg, Ui.full());
+        if (warn != null) {
+            TextView cpBtn = Ui.tv(this, "复制诊断信息（已脱敏） ›", 12.5f, cAccent, true);
+            cpBtn.setGravity(Gravity.CENTER);
+            cpBtn.setPadding(Ui.dp(8), Ui.dp(12), Ui.dp(8), Ui.dp(2));
+            cpBtn.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    Fx.haptic(v);
+                    copy(diag);
+                }
             });
+            Fx.press(cpBtn);
+            bs.body.addView(cpBtn, Ui.full());
         }
-        b.show();
+        bs.addButton(this, "先这样", false, false, new View.OnClickListener() {
+            public void onClick(View v) { bs.dismiss(); }
+        });
+        bs.addButton(this, "开启自动登录", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                bs.dismiss();
+                autoLoginDialog();
+            }
+        });
+        bs.show();
     }
 
     /** 数据地址 / 请求头配置 */
@@ -4189,12 +4227,16 @@ public class MainActivity extends Activity {
         noAutofill(eBody);
         box.addView(eBody);
 
-        TextView paste = Ui.tv(this, "从剪贴板填入（可直接粘 cURL）", 12f, cAccent, true);
-        LinearLayout.LayoutParams plp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        plp.topMargin = Ui.dp(16);
-        paste.setLayoutParams(plp);
+        LinearLayout quickRow = Ui.rowFull(this);
+        LinearLayout.LayoutParams qlp = Ui.full();
+        qlp.topMargin = Ui.dp(14);
+        TextView paste = Ui.tv(this, "粘贴 cURL / 地址", 12.5f, cAccent, true);
+        paste.setGravity(Gravity.CENTER);
+        paste.setBackground(Ui.bg(Theme.accentSoft(), 10));
+        paste.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(10), Ui.dp(9));
         paste.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
+                Fx.haptic(v);
                 String t = clip();
                 if (t.length() == 0) {
                     toast("剪贴板是空的");
@@ -4221,24 +4263,35 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        box.addView(paste);
+        Fx.press(paste);
+        quickRow.addView(paste, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView help = Ui.tv(this, "不知道填什么？点这里看怎么找 ›", 12f, cAccent, true);
-        LinearLayout.LayoutParams hlp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hlp.topMargin = Ui.dp(16);
-        help.setLayoutParams(hlp);
+        TextView help = Ui.tv(this, "怎么找地址 ›", 12.5f, cText2, true);
+        help.setGravity(Gravity.CENTER);
+        help.setBackground(Ui.bg(Theme.fillSoft(), 10));
+        help.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(10), Ui.dp(9));
         help.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { syncHelp(); }
+            public void onClick(View v) {
+                Fx.haptic(v);
+                syncHelp();
+            }
         });
-        box.addView(help);
+        Fx.press(help);
+        LinearLayout.LayoutParams hlp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        hlp.leftMargin = Ui.dp(10);
+        quickRow.addView(help, hlp);
+        box.addView(quickRow, qlp);
 
         TextView clear = Ui.tv(this, "清除已保存的地址、请求头和请求体", 12f, cDanger, false);
+        clear.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams clp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = Ui.dp(14);
-        clp.bottomMargin = Ui.dp(4);
+        clp.topMargin = Ui.dp(12);
+        clp.bottomMargin = Ui.dp(2);
         clear.setLayoutParams(clp);
+        clear.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
         clear.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
+                Fx.haptic(v);
                 eUrl.setText("");
                 eHdr.setText("");
                 eBody.setText("");
@@ -4247,38 +4300,38 @@ public class MainActivity extends Activity {
                 toast("点「仅保存」生效");
             }
         });
+        Fx.press(clear);
         box.addView(clear);
 
-        ScrollView sv = new ScrollView(this);
-        sv.addView(box);
-
-        new AlertDialog.Builder(this)
-                .setTitle("课表数据地址")
-                .setView(sv)
-                .setPositiveButton("保存并更新", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        saveSync(eUrl.getText().toString(),
-                                headerForSave(eHdr.getText().toString(), keepHdr[0], S.syncHeader),
-                                bodyForSave(eBody.getText().toString(), keepBody[0], S.syncBody));
-                        if (S.syncUrl.length() == 0) {
-                            toast("已清空");
-                            showTab(tab);
-                        } else {
-                            syncNow(false);
-                        }
-                    }
-                })
-                .setNeutralButton("仅保存", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        saveSync(eUrl.getText().toString(),
-                                headerForSave(eHdr.getText().toString(), keepHdr[0], S.syncHeader),
-                                bodyForSave(eBody.getText().toString(), keepBody[0], S.syncBody));
-                        toast("已保存");
-                        showTab(tab);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        final BottomSheet bs = BottomSheet.create(this, "手动配置数据接口",
+                "支持直接粘贴浏览器 Copy as cURL 或自定义 JSON 地址", true, true);
+        box.setPadding(0, 0, 0, 0);
+        bs.body.addView(box);
+        bs.addButton(this, "仅保存", false, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                saveSync(eUrl.getText().toString(),
+                        headerForSave(eHdr.getText().toString(), keepHdr[0], S.syncHeader),
+                        bodyForSave(eBody.getText().toString(), keepBody[0], S.syncBody));
+                bs.dismiss();
+                toast("已保存");
+                showTab(tab);
+            }
+        });
+        bs.addButton(this, "保存并更新", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                saveSync(eUrl.getText().toString(),
+                        headerForSave(eHdr.getText().toString(), keepHdr[0], S.syncHeader),
+                        bodyForSave(eBody.getText().toString(), keepBody[0], S.syncBody));
+                bs.dismiss();
+                if (S.syncUrl.length() == 0) {
+                    toast("已清空");
+                    showTab(tab);
+                } else {
+                    syncNow(false);
+                }
+            }
+        });
+        bs.show();
     }
 
     /** 请求头留空 = 保持原值（界面本来就故意不回显已存的凭据） */
@@ -4315,11 +4368,7 @@ public class MainActivity extends Activity {
                 + "5. 右键 → Copy → Copy as cURL，从里面取出地址和 Cookie\n\n"
                 + "把这些填到上一页，点「保存并更新」就能拉进来。\n"
                 + "Cookie 会过期，过期后重新抓一次即可。";
-        new AlertDialog.Builder(this)
-                .setTitle("怎么找数据地址")
-                .setMessage(msg)
-                .setPositiveButton("知道了", null)
-                .show();
+        BottomSheet.info(this, "怎么找数据地址", msg, "知道了");
     }
 
     /** 拉取并覆盖课表；silent=true 时不弹框（打开 App 自动更新用，只弹个结果提示） */
@@ -4430,63 +4479,66 @@ public class MainActivity extends Activity {
 
     /** 网络类失败的说明框：把排查步骤写清楚，别让用户干瞪眼 */
     private void showNetDialog(String msg) {
-        new AlertDialog.Builder(this)
-                .setTitle("课表没能更新：网络不通")
-                .setMessage("App 已经试过：手机自带的域名解析、以及加密 DNS（阿里 dns.alidns.com / "
-                        + "腾讯 doh.pub，都走 https）。两次都没拿到地址，说明是当前网络的问题，不是课表坏了。\n\n"
-                        + "按顺序试这几招：\n"
-                        + "1. 关掉「私人 DNS」：设置 → 网络和互联网 → 私人 DNS → 改成「自动」\n"
-                        + "2. 换个网络：WiFi 和手机流量互相切一下\n"
-                        + "3. 连的是学校/酒店/公司 WiFi 时，先用浏览器打开任意网页，把登录认证做完\n"
-                        + "4. 挂了 VPN 或代理就先断开\n\n"
-                        + "原因：" + brief(msg, 120))
-                .setPositiveButton("再试一次", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
+        BottomSheet.confirm(this, "课表没能更新：网络不通",
+                "App 已经试过手机自带域名解析与加密 DNS（阿里 dns.alidns.com / 腾讯 doh.pub），均未连通，通常是当前网络环境问题。\n\n"
+                        + "建议按顺序排查：\n"
+                        + "1. 将系统「私人 DNS」改为「自动」\n"
+                        + "2. 切换 WiFi 与手机移动数据\n"
+                        + "3. 校园网 / 公共 WiFi 请先在浏览器完成认证\n"
+                        + "4. 暂时关闭 VPN 或代理后重试\n\n"
+                        + "原因：" + brief(msg, 120),
+                "知道了", "再试一次", false, new Runnable() {
+                    public void run() {
                         netRetried = false;
                         Net.resetRoute();
                         syncNow(false);
                     }
-                })
-                .setNegativeButton("知道了", null)
-                .show();
+                });
     }
 
     private void showFailDialog(String msg) {
         boolean expired = looksExpired(msg);
-        new AlertDialog.Builder(this)
-                .setTitle(expired ? "登录已过期" : "更新失败")
-                .setMessage((expired
-                        ? "教务系统的登录态失效了（正常，一般几小时到几天就过期）。\n\n"
-                        + "开启「自动登录」后，以后每次打开会自动用你的学号密码重新登录，不用再管。\n\n"
-                        : "")
-                        + "原因：" + (msg == null ? "未知原因" : msg))
-                .setPositiveButton("开启自动登录", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) { autoLoginDialog(); }
-                })
-                .setNegativeButton("重新登录一次", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        if (S.eduBase.length() == 0) {
-                            schoolDialog();
-                        } else {
-                            startSchool(S.eduBase, eduXnmNow(), S.eduXqm);
-                        }
-                    }
-                })
-                .show();
+        final BottomSheet bs = BottomSheet.create(this,
+                expired ? "登录已过期" : "课表更新失败",
+                expired ? "教务登录态通常几小时到几天会失效" : "同步课表时遇到异常",
+                true, true);
+        String bodyTxt = (expired
+                ? "开启「自动登录」后，每次打开会自动使用本机加密保存的学号密码重新登录，不用再反复手动登录。\n\n"
+                : "")
+                + "原因：" + (msg == null ? "未知原因" : msg);
+        TextView tv = Ui.tv(this, bodyTxt, 13.5f, cText2, false);
+        tv.setLineSpacing(Ui.dp(4), 1f);
+        tv.setBackground(Ui.bg(Theme.fillSoft(), 14));
+        tv.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(14));
+        bs.body.addView(tv, Ui.full());
+
+        bs.addButton(this, "重新登录一次", false, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                bs.dismiss();
+                if (S.eduBase.length() == 0) {
+                    schoolDialog();
+                } else {
+                    startSchool(S.eduBase, eduXnmNow(), S.eduXqm);
+                }
+            }
+        });
+        bs.addButton(this, "开启自动登录", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                bs.dismiss();
+                autoLoginDialog();
+            }
+        });
+        bs.show();
     }
 
     private void showExpiredPrompt(String msg) {
-        new AlertDialog.Builder(this)
-                .setTitle("课表没能更新：登录已过期")
-                .setMessage("教务系统的登录态失效了（一般几小时到几天就过期），所以自动更新一直在失败。\n\n"
-                        + "填一次学号密码开启「自动登录」，以后每次打开 App 都会自动重新登录再取课表，"
-                        + "不用再管；密码用本机 Keystore 加密保存。\n\n"
-                        + "原因：" + brief(msg, 80))
-                .setPositiveButton("开启自动登录", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) { autoLoginDialog(); }
-                })
-                .setNegativeButton("稍后", null)
-                .show();
+        BottomSheet.confirm(this, "登录已过期，未能自动更新",
+                "教务登录态通常几小时到几天就会过期。\n\n"
+                        + "填一次学号密码开启「自动登录」，以后每次打开都会自动重新登录再同步课表（密码由本机 Keystore 芯片级加密保存）。\n\n"
+                        + "原因：" + brief(msg, 80),
+                "稍后", "开启自动登录", false, new Runnable() {
+                    public void run() { autoLoginDialog(); }
+                });
     }
 
     /** 敏感输入框：不让自动填充服务（含第三方密码管理器）保存或回填 */
@@ -4602,19 +4654,28 @@ public class MainActivity extends Activity {
             showTab(tab);
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle("自动登录失败")
-                .setMessage((msg == null ? "未知原因" : msg)
-                        + "\n\n可以检查学号密码，或者点「重新登录一次」在网页里手动登录。")
-                .setPositiveButton("改学号密码", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) { autoLoginDialog(); }
-                })
-                .setNegativeButton("重新登录一次", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        startSchool(eduBaseForLogin(), eduXnmNow(), S.eduXqm);
-                    }
-                })
-                .show();
+        final BottomSheet bs = BottomSheet.create(this, "自动登录失败",
+                "请检查学号密码，或手动打开网页登录一次", true, true);
+        TextView tv = Ui.tv(this, (msg == null ? "未知原因" : msg)
+                + "\n\n可以修改学号密码重试，或点「重新登录一次」在网页里手动登录。",
+                13.5f, cText2, false);
+        tv.setLineSpacing(Ui.dp(4), 1f);
+        tv.setBackground(Ui.bg(Theme.fillSoft(), 14));
+        tv.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(14));
+        bs.body.addView(tv, Ui.full());
+        bs.addButton(this, "重新登录一次", false, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                bs.dismiss();
+                startSchool(eduBaseForLogin(), eduXnmNow(), S.eduXqm);
+            }
+        });
+        bs.addButton(this, "改学号密码", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                bs.dismiss();
+                autoLoginDialog();
+            }
+        });
+        bs.show();
     }
 
     /** 登录要用的教务根地址：优先 eduBase，没有就从数据地址/导入地址推 */
@@ -4652,41 +4713,49 @@ public class MainActivity extends Activity {
                 + "拷到别的手机也解不开；只用来登录学校教务系统，卸载 App 即删除。\n"
                 + "登录态通常几小时到几天就过期，开启后每次打开都会自动重新登录再取课表。"));
 
-        new AlertDialog.Builder(this)
-                .setTitle("自动登录")
-                .setView(box)
-                .setPositiveButton("保存并登录", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        String acc = u.getText().toString().trim();
-                        String pwd = p.getText().toString();
-                        if (acc.length() == 0) {
-                            toast("学号没填");
-                            return;
-                        }
-                        if (pwd.length() == 0 && SecureStore.get(MainActivity.this, "edu_pwd").length() == 0) {
-                            toast("密码没填");
-                            return;
-                        }
-                        S.account = acc;
-                        if (pwd.length() > 0) SecureStore.put(MainActivity.this, "edu_pwd", pwd);
-                        S.autoLogin = true;
-                        S.lastAutoLogin = 0L;
-                        S.save();
-                        toast("正在验证登录…");
-                        autoLoginAndApply(false, null);
-                    }
-                })
-                .setNeutralButton("关闭自动登录", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        S.autoLogin = false;
-                        SecureStore.clear(MainActivity.this, "edu_pwd");
-                        S.save();
-                        toast("已关闭并删除保存的密码");
-                        showTab(tab);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        final BottomSheet bs = BottomSheet.create(this, "学号 + 密码（自动重登）",
+                "本机 Keystore AES-256 芯片加密保存，密钥不可导出", true, true);
+        box.setPadding(0, 0, 0, 0);
+        bs.body.addView(box);
+        if (S.autoLogin || SecureStore.has(this, "edu_pwd")) {
+            bs.addButton(this, "关闭自动登录", false, true, new View.OnClickListener() {
+                public void onClick(View v) {
+                    S.autoLogin = false;
+                    SecureStore.clear(MainActivity.this, "edu_pwd");
+                    S.save();
+                    bs.dismiss();
+                    toast("已关闭并删除保存的密码");
+                    showTab(tab);
+                }
+            });
+        } else {
+            bs.addButton(this, "取消", false, false, new View.OnClickListener() {
+                public void onClick(View v) { bs.dismiss(); }
+            });
+        }
+        bs.addButton(this, "保存并登录", true, false, new View.OnClickListener() {
+            public void onClick(View v) {
+                String acc = u.getText().toString().trim();
+                String pwd = p.getText().toString();
+                if (acc.length() == 0) {
+                    toast("学号没填");
+                    return;
+                }
+                if (pwd.length() == 0 && SecureStore.get(MainActivity.this, "edu_pwd").length() == 0) {
+                    toast("密码没填");
+                    return;
+                }
+                S.account = acc;
+                if (pwd.length() > 0) SecureStore.put(MainActivity.this, "edu_pwd", pwd);
+                S.autoLogin = true;
+                S.lastAutoLogin = 0L;
+                S.save();
+                bs.dismiss();
+                toast("正在验证登录…");
+                autoLoginAndApply(false, null);
+            }
+        });
+        bs.show();
     }
 
     /* ---------------- 应用自身更新 ---------------- */

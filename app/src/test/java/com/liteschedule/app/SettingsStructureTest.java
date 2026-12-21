@@ -67,6 +67,10 @@ public class SettingsStructureTest {
                 src.contains("stripPill") && src.contains("rebuildShellCrossFade"));
         assertTrue("stripPill must stay at Z=0 so it never covers date text",
                 !src.contains("stripPill.setElevation"));
+        assertTrue("MainActivity must use BottomSheet everywhere (no native AlertDialog)",
+                !src.contains("AlertDialog"));
+        assertTrue("Today and Settings ScrollViews should disable viscous stretch overscroll",
+                src.contains("OVER_SCROLL_NEVER"));
 
         Path resDrawable = resolveMainDir().resolve("res/drawable");
         assertTrue("Missing settings gear icon ic_settings.xml",
