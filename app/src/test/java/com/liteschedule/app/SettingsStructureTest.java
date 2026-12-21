@@ -51,9 +51,10 @@ public class SettingsStructureTest {
         assertTrue("2-tab floating dock should have 2 slots",
                 src.contains("new ImageView[2]") && src.contains("ic_settings"));
         String navIconSrc = readSrc("NavIconDrawable.java");
-        assertTrue("NavIconDrawable should provide semantic Today flip calendar & Week hop animations",
+        assertTrue("NavIconDrawable should provide curved Today coil-flip (yesterday->today) & Week hop animations",
                 navIconSrc.contains("TYPE_TODAY") && navIconSrc.contains("TYPE_WEEK")
-                        && navIconSrc.contains("DAY_OF_MONTH") && src.contains("navDrawable"));
+                        && navIconSrc.contains("DAY_OF_MONTH") && navIconSrc.contains("yestLabel")
+                        && navIconSrc.contains("clipOut") && src.contains("navDrawable"));
 
         String themeSrc = readSrc("Theme.java");
         assertTrue("Theme and Store should share the same preferences file",
