@@ -143,6 +143,8 @@ public class ReminderReceiver extends BroadcastReceiver {
             PendingIntent pi = PendingIntent.getBroadcast(c, 2, intent,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             am.cancel(pi);
+            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancelAll();
         } catch (Throwable ignored) {
         }
     }

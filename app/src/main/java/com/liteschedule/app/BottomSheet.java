@@ -230,7 +230,6 @@ public class BottomSheet {
                             sheet.setTranslationY(dy);
                             float h = Math.max(Ui.dp(200), sheet.getHeight());
                             float progress = Math.min(1f, dy / h);
-                            sheet.setAlpha(Math.max(0.35f, 1f - progress * 0.65f));
                             scrim.setAlpha(maxDim * Math.max(0f, 1f - progress));
                         } else {
                             // 向上拉给予轻阻尼，手感更物理
@@ -247,7 +246,7 @@ public class BottomSheet {
                             Fx.haptic(v);
                             dismiss();
                         } else {
-                            sheet.animate().translationY(0f).alpha(1f)
+                            sheet.animate().translationY(0f)
                                     .setDuration(180L).setInterpolator(EASE).withLayer().start();
                             scrim.animate().alpha(maxDim)
                                     .setDuration(180L).setInterpolator(EASE).start();
@@ -498,48 +497,65 @@ public class BottomSheet {
 
     public void show() {
         dismissing = false;
+        scrim.setVisibility(View.VISIBLE);
+        sheet.setVisibility(View.VISIBLE);
         scrim.setAlpha(0f);
-        sheet.setAlpha(0f);
-        sheet.setTranslationY(Ui.dp(56));
+        sheet.setAlpha(1f);
+        sheet.setTranslationY(Ui.dp(240));
         dialog.show();
         Window w = dialog.getWindow();
         if (w != null) {
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         }
-        scrim.animate()
-                .alpha(maxDim)
-                .setDuration(220L)
-                .setInterpolator(EASE)
-                .start();
-        sheet.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setDuration(240L)
-                .setInterpolator(EASE)
-                .withLayer()
-                .start();
+        sheet.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                try {
+                    sheet.getViewTreeObserver().removeOnPreDrawListener(this);
+                } catch (Throwable ignored) {
+                }
+                if (dismissing) return true;
+                int h = sheet.getHeight();
+                sheet.setTranslationY(h > 0 ? h : Ui.dp(240));
+                scrim.animate()
+                        .alpha(maxDim)
+                        .setDuration(210L)
+                        .setInterpolator(EASE)
+                        .start();
+                sheet.animate()
+                        .translationY(0f)
+                        .setDuration(230L)
+                        .setInterpolator(EASE)
+                        .withLayer()
+                        .start();
+                return true;
+            }
+        });
     }
 
     public void dismiss() {
         if (dismissing) return;
         if (!dialog.isShowing()) return;
         dismissing = true;
-        float targetY = Math.max(Ui.dp(96), sheet.getHeight() * 0.45f);
+        // 整块不透明滑出屏幕底边 + 遮罩淡出，避免半透明卡片滞留半空造成关闭残影
+        float targetY = Math.max(sheet.getHeight() + Ui.dp(24), Ui.dp(280));
         scrim.animate().cancel();
         scrim.animate()
                 .alpha(0f)
-                .setDuration(175L)
+                .setDuration(160L)
                 .setInterpolator(EASE)
                 .start();
         sheet.animate().cancel();
+        sheet.setAlpha(1f);
         sheet.animate()
                 .translationY(targetY)
-                .alpha(0f)
                 .setDuration(175L)
                 .setInterpolator(EASE)
                 .withLayer()
                 .withEndAction(new Runnable() {
                     public void run() {
+                        sheet.setVisibility(View.INVISIBLE);
+                        scrim.setVisibility(View.INVISIBLE);
                         try {
                             if (dialog.isShowing()) dialog.dismiss();
                         } catch (Throwable ignored) {
