@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
     private boolean autoLogging = false;
     private TextView hWeek, hDate, hSub;
     private final ImageView[] navIcon = new ImageView[2];
+    private final NavIconDrawable[] navDrawable = new NavIconDrawable[2];
     private final TextView[] navLabel = new TextView[2];
     /** 悬浮底栏容器与物理滑行胶囊背景（仅今日 / 周课表 2 个主 Tab） */
     private View dockWrapView;
@@ -364,6 +365,9 @@ public class MainActivity extends Activity {
             ringAnim.cancel();
             ringAnim = null;
         }
+        for (int i = 0; i < navDrawable.length; i++) {
+            if (navDrawable[i] != null) navDrawable[i].cancel();
+        }
         // 一旦切到后台就立刻封住画面：最近任务预览、后台截屏/录屏都拍不到内容。
         // 回到前台时 onResume 会按设置还原，所以不影响你在 App 里主动截图。
         try {
@@ -555,17 +559,18 @@ public class MainActivity extends Activity {
         final LinearLayout nav = Ui.row(this);
         dockRow = nav;
         String[] names = {"今日", "周课表"};
-        int[] icons = {R.drawable.ic_today, R.drawable.ic_week};
         for (int i = 0; i < 2; i++) {
             final int idx = i;
             LinearLayout it = Ui.row(this);
             it.setGravity(Gravity.CENTER);
             it.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));
 
+            NavIconDrawable nd = new NavIconDrawable(i == 0
+                    ? NavIconDrawable.TYPE_TODAY : NavIconDrawable.TYPE_WEEK);
             ImageView ic = new ImageView(this);
-            ic.setImageResource(icons[i]);
+            ic.setImageDrawable(nd);
             ic.setColorFilter(cText3);
-            it.addView(ic, Ui.lp(Ui.dp(19), Ui.dp(19)));
+            it.addView(ic, Ui.lp(Ui.dp(20), Ui.dp(20)));
 
             TextView lb = Ui.tv(this, names[i], 13f, cText3, false);
             LinearLayout.LayoutParams llp = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -574,13 +579,18 @@ public class MainActivity extends Activity {
 
             it.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
-                    if (idx != tab) Fx.haptic(v);
+                    Fx.haptic(v);
+                    if (idx == tab) {
+                        if (navDrawable[idx] != null) navDrawable[idx].play();
+                        return;
+                    }
                     showTab(idx);
                 }
             });
             Fx.press(it);
             nav.addView(it, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             navIcon[i] = ic;
+            navDrawable[i] = nd;
             navLabel[i] = lb;
         }
         dockCard.addView(nav, new FrameLayout.LayoutParams(
@@ -706,9 +716,11 @@ public class MainActivity extends Activity {
                 navLabel[i].setTextColor(c);
                 navLabel[i].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT,
                         on ? Typeface.BOLD : Typeface.NORMAL);
+                if (navDrawable[i] != null) {
+                    navDrawable[i].setSelectedState(on, on && tabChanged);
+                }
                 if (tabChanged) {
                     Fx.navTint(navIcon[i], navLabel[i], from, c);
-                    if (on) Fx.bounce(navIcon[i]);
                 }
             }
         }

@@ -50,6 +50,10 @@ public class SettingsStructureTest {
 
         assertTrue("2-tab floating dock should have 2 slots",
                 src.contains("new ImageView[2]") && src.contains("ic_settings"));
+        String navIconSrc = readSrc("NavIconDrawable.java");
+        assertTrue("NavIconDrawable should provide semantic Today/Week icon animations",
+                navIconSrc.contains("TYPE_TODAY") && navIconSrc.contains("TYPE_WEEK")
+                        && src.contains("navDrawable"));
 
         String themeSrc = readSrc("Theme.java");
         assertTrue("Theme and Store should share the same preferences file",
