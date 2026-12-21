@@ -876,6 +876,8 @@ public class MainActivity extends Activity {
         final boolean[] pillReady = new boolean[]{false};
         final int[] lastBarW = new int[]{0};
         final int[] swapSerial = new int[]{0};
+        final View[] dayCache = new View[7];
+        final View[] activeDayView = new View[1];
 
         FrameLayout stripCard = new FrameLayout(this) {
             @Override
@@ -958,13 +960,14 @@ public class MainActivity extends Activity {
                         stripPill.animate().cancel();
                         stripPill.animate()
                                 .translationX(targetCell.getLeft())
-                                .setDuration(210L)
+                                .setDuration(240L)
                                 .setInterpolator(Fx.EASE)
                                 .withLayer()
                                 .start();
                     }
                     updateTodayHeader(nc, w, realDow, dayNum, true);
-                    swapTodayContent(todayHost, swapSerial, now, w, realDow, dayNum, nowMin, dir,
+                    swapTodayContent(todayHost, swapSerial, dayCache, activeDayView,
+                            now, w, realDow, dayNum, nowMin, dir,
                             new Runnable() {
                                 public void run() {
                                     if (curDowRef[0] != realDow) {
@@ -992,6 +995,8 @@ public class MainActivity extends Activity {
                         }
                     }
                 });
+        if (initialDow != realDow) dayCache[initialDow - 1] = firstContent;
+        activeDayView[0] = firstContent;
         todayHost.addView(firstContent, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(todayHost, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1030,29 +1035,85 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void swapTodayContent(final FrameLayout host, final int[] serialRef, Date now, int w,
-                                  int realDow, int showDow, int nowMin, int dir, Runnable backToToday) {
+    private void swapTodayContent(final FrameLayout host, final int[] serialRef,
+                                  final View[] dayCache, final View[] activeDayView,
+                                  Date now, int w, int realDow, int showDow,
+                                  int nowMin, final int dir, Runnable backToToday) {
         stopLivePulse();
-        ++serialRef[0];
-        // 先彻底移除上一天的全部卡片，绝不让两天卡片叠在同一个 FrameLayout 里产生残影
-        for (int i = 0; i < host.getChildCount(); i++) {
-            host.getChildAt(i).animate().cancel();
-        }
-        host.removeAllViews();
+        final int seq = ++serialRef[0];
 
-        final View next = buildTodayContent(now, w, realDow, showDow, nowMin, true, backToToday);
+        // 清理上一次未跑完动画的残留旧视图，只保留当前正在展示的那一份作为滑出对象
+        final View old = activeDayView[0];
+        for (int i = host.getChildCount() - 1; i >= 0; i--) {
+            View ch = host.getChildAt(i);
+            ch.animate().cancel();
+            if (ch != old) {
+                ch.setTranslationX(0f);
+                ch.setAlpha(1f);
+                host.removeViewAt(i);
+            }
+        }
+
+        // 非当天视图走轻量懒缓存，切回已看过的日期零重建开销；当天实时重建保证进度条与红点呼吸最新
+        View cached = (showDow != realDow) ? dayCache[showDow - 1] : null;
+        final View next = cached != null
+                ? cached
+                : buildTodayContent(now, w, realDow, showDow, nowMin, true, backToToday);
+        if (showDow != realDow) dayCache[showDow - 1] = next;
+        if (next.getParent() instanceof ViewGroup) {
+            ((ViewGroup) next.getParent()).removeView(next);
+        }
+        next.animate().cancel();
+        next.setAlpha(1f);
+        activeDayView[0] = next;
+
+        int hostW = host.getWidth() > 0
+                ? host.getWidth()
+                : (getResources().getDisplayMetrics().widthPixels - Ui.dp(32));
+        final float span = hostW + Ui.dp(24); // 24dp 隔离缝：全程零像素重叠、不透明整幅滑行，彻底零残影
+
+        next.setTranslationX(dir > 0 ? span : -span);
         host.addView(next, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        float shift = dir * Ui.dp(12);
-        next.setAlpha(0.25f);
-        next.setTranslationX(shift);
-        next.animate()
-                .alpha(1f)
-                .translationX(0f)
-                .setDuration(165L)
-                .setInterpolator(Fx.EASE)
-                .withLayer()
-                .start();
+
+        // 等新视图完成 measure/layout 再同帧启动 GPU 硬件层推拉，避免首帧抢布局掉帧
+        next.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                try {
+                    next.getViewTreeObserver().removeOnPreDrawListener(this);
+                } catch (Throwable ignored) {
+                }
+                if (seq != serialRef[0]) return true;
+                if (old != null && old != next && old.getParent() == host) {
+                    old.setAlpha(1f);
+                    old.animate().cancel();
+                    old.animate()
+                            .translationX(dir > 0 ? -span : span)
+                            .setDuration(240L)
+                            .setInterpolator(Fx.EASE)
+                            .withLayer()
+                            .start();
+                }
+                next.animate().cancel();
+                next.animate()
+                        .translationX(0f)
+                        .setDuration(240L)
+                        .setInterpolator(Fx.EASE)
+                        .withLayer()
+                        .withEndAction(new Runnable() {
+                            public void run() {
+                                if (old != null && old != next && old.getParent() == host) {
+                                    old.setTranslationX(0f);
+                                    old.setAlpha(1f);
+                                    host.removeView(old);
+                                }
+                            }
+                        })
+                        .start();
+                return true;
+            }
+        });
     }
 
     private View buildTodayContent(final Date now, final int w, final int realDow, final int showDow,
