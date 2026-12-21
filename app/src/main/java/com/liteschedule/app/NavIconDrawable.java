@@ -7,13 +7,16 @@ import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.view.animation.LinearInterpolator;
 
+import java.util.Calendar;
+
 /**
  * 底部导航栏语义微动效图标（纯 Canvas 自绘，零第三方依赖）：
- * - 「今日」（TYPE_TODAY）：切换选中时像桌历一样轻晃翻过一页，随后「今日」圆点弹性落位；
- * - 「周课表」（TYPE_WEEK）：切换选中时网格轻弹，3 块迷你课程块按课表排布依次弹入格子。
+ * - 「今日」（TYPE_TODAY）：真·翻页日历，沿顶部横轴压扁翻走旧页并弹性翻出今日实时日期数字；
+ * - 「周课表」（TYPE_WEEK）：宽屏 2×3 疏朗周表，高亮课块沿格子抛物线跳格巡游两步后弹性落定。
  *
  * 与 ImageView.setColorFilter / Fx.navTint 完全兼容：绘制基色取不透明纯黑，由 ColorFilter 统一着上主题色与过渡色。
  */
@@ -25,10 +28,14 @@ public class NavIconDrawable extends Drawable {
     private final int type;
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG
+            | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
     private final RectF rf = new RectF();
 
     private boolean selected = false;
     private float progress = 1f;
+    private int baseAlpha = 255;
+    private String dayLabel = "";
     private ValueAnimator anim;
 
     public NavIconDrawable(int type) {
@@ -40,11 +47,26 @@ public class NavIconDrawable extends Drawable {
 
         fillPaint.setStyle(Paint.Style.FILL);
         fillPaint.setColor(0xFF000000);
+
+        textPaint.setStyle(Paint.Style.FILL);
+        textPaint.setColor(0xFF000000);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        textPaint.setTextSize(8.4f);
+
+        refreshDayLabel();
+    }
+
+    private void refreshDayLabel() {
+        if (type == TYPE_TODAY) {
+            dayLabel = String.valueOf(Calendar.getInstance().get(Calendar.DAY_OF_MONTH));
+        }
     }
 
     /** 设置选中态；animate=true 时播放对应语义动效 */
     public void setSelectedState(boolean on, boolean animate) {
         selected = on;
+        refreshDayLabel();
         if (anim != null) {
             anim.cancel();
             anim = null;
@@ -60,10 +82,11 @@ public class NavIconDrawable extends Drawable {
     /** 播放一次选中语义动画 */
     public void play() {
         selected = true;
+        refreshDayLabel();
         if (anim != null) anim.cancel();
         progress = 0f;
         anim = ValueAnimator.ofFloat(0f, 1f);
-        anim.setDuration(type == TYPE_TODAY ? 430L : 450L);
+        anim.setDuration(500L);
         anim.setInterpolator(new LinearInterpolator());
         anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
@@ -104,160 +127,164 @@ public class NavIconDrawable extends Drawable {
         c.restore();
     }
 
-    /** 「今日」桌历翻页 + 今日圆点弹性落位 */
+    /** 「今日」真·翻页日历：绕顶部横轴压扁翻走旧页 → 弹性展开新页并显示当天日期数字 */
     private void drawToday(Canvas c) {
         float t = selected ? progress : 1f;
         boolean playing = selected && t < 0.999f;
 
-        // 机身轻摇 + 微弹：模拟翻过一页桌历的物理惯性
-        float angle = 0f;
-        float sc = 1f;
-        float ringLift = 0f;
+        float scY = 1f;
+        float tilt = 0f;
         if (playing) {
-            if (t < 0.52f) {
-                float p = t / 0.52f;
-                float s = (float) Math.sin(p * Math.PI);
-                angle = -9.5f * s;
-                sc = 1f - 0.06f * s;
-                ringLift = -1.5f * s;
+            if (t < 0.42f) {
+                float u = easeInOutCubic(t / 0.42f);
+                scY = 1f - 0.78f * u;
+                tilt = -5.0f * (float) Math.sin(u * Math.PI);
             } else {
-                float p = (t - 0.52f) / 0.48f;
-                float s = (float) Math.sin(p * Math.PI);
-                angle = 3.2f * s;
-                sc = 1f + 0.05f * s;
+                float u = (t - 0.42f) / 0.58f;
+                scY = 0.22f + 0.78f * overshoot(u, 2.0f);
+                tilt = 3.0f * (float) Math.sin(clamp01(u) * Math.PI);
             }
         }
 
+        // 顶部双挂环固定不动
+        strokePaint.setAlpha(baseAlpha);
+        strokePaint.setStrokeWidth(1.9f);
+        c.drawLine(8.2f, 2.8f, 8.2f, 5.6f, strokePaint);
+        c.drawLine(15.8f, 2.8f, 15.8f, 5.6f, strokePaint);
+
+        // 翻页瞬间透出下方压着的新页底框
+        if (playing && t < 0.65f) {
+            strokePaint.setAlpha(alphaOf(0.28f));
+            strokePaint.setStrokeWidth(1.6f);
+            rf.set(3.6f, 5.0f, 20.4f, 20.6f);
+            c.drawRoundRect(rf, 2.4f, 2.4f, strokePaint);
+        }
+
+        // 绕顶部横轴 (12, 5.0) 做翻页形变
         c.save();
-        c.translate(12f, 12.5f);
-        c.rotate(angle);
-        c.scale(sc, sc);
-        c.translate(-12f, -12.5f);
+        c.translate(12f, 5.0f);
+        c.rotate(tilt);
+        c.scale(1f, scY);
+        c.translate(-12f, -5.0f);
 
-        // 外框与顶栏横线（与原 ic_today 视觉粗细一致）
-        strokePaint.setStrokeWidth(1.8f);
-        rf.set(3.4f, 5.0f, 20.6f, 20.0f);
-        c.drawRoundRect(rf, 1.8f, 1.8f, strokePaint);
-        c.drawLine(3.4f, 9.8f, 20.6f, 9.8f, strokePaint);
-
-        // 顶部两枚活页挂环：翻页时轻提一下再回落
-        c.drawLine(8.0f, 3.0f + ringLift, 8.0f, 6.4f + ringLift * 0.5f, strokePaint);
-        c.drawLine(16.0f, 3.0f + ringLift, 16.0f, 6.4f + ringLift * 0.5f, strokePaint);
-
-        // 翻页动画：一张半透书页从顶栏线往下翻落消失
-        if (playing && t < 0.62f) {
-            float fp = easeOut(t / 0.62f);
-            float pageH = (1f - fp) * 8.2f;
-            if (pageH > 0.4f) {
-                float topY = 9.8f + fp * 7.8f;
-                float botY = Math.min(19.0f, topY + pageH);
-                int alpha = Math.round(130 * (1f - fp));
-                fillPaint.setAlpha(alpha);
-                rf.set(4.8f, topY, 19.2f, botY);
-                c.drawRoundRect(rf, 1.0f, 1.0f, fillPaint);
-                fillPaint.setAlpha(255);
-            }
+        // 选中态顶栏柔和色带（顶圆底平，严丝合缝贴合横线）
+        if (selected) {
+            c.save();
+            c.clipRect(3.6f, 5.0f, 20.4f, 9.6f);
+            fillPaint.setAlpha(alphaOf(0.20f));
+            rf.set(3.6f, 5.0f, 20.4f, 20.6f);
+            c.drawRoundRect(rf, 2.4f, 2.4f, fillPaint);
+            c.restore();
         }
 
-        // 选中态「今日」圆点：随翻页揭晓弹性弹出
-        if (selected) {
-            float dotT = clamp01((t - 0.28f) / 0.62f);
-            float dotScale = playing ? overshoot(dotT) : 1f;
-            if (dotScale > 0.01f) {
-                float r = 2.15f * dotScale;
-                fillPaint.setAlpha(255);
-                c.drawCircle(12.0f, 14.9f, r, fillPaint);
-            }
+        // 外框 + 顶栏分隔线
+        strokePaint.setAlpha(baseAlpha);
+        strokePaint.setStrokeWidth(1.85f);
+        rf.set(3.6f, 5.0f, 20.4f, 20.6f);
+        c.drawRoundRect(rf, 2.4f, 2.4f, strokePaint);
+        c.drawLine(3.6f, 9.6f, 20.4f, 9.6f, strokePaint);
+
+        // 翻过半程后显示当天真实日期数字
+        if (!playing || t >= 0.42f) {
+            textPaint.setAlpha(baseAlpha);
+            Paint.FontMetrics fm = textPaint.getFontMetrics();
+            float baseY = 15.2f - (fm.ascent + fm.descent) * 0.5f;
+            c.drawText(dayLabel, 12f, baseY, textPaint);
         }
 
         c.restore();
     }
 
-    /** 「周课表」网格轻弹 + 3 块迷你课程块错峰弹入格子 */
+    /** 「周课表」宽屏 2×3 疏朗周表：高亮课块从左上 → 中下 → 右上抛物线跳格巡游后落定 */
     private void drawWeek(Canvas c) {
         float t = selected ? progress : 1f;
         boolean playing = selected && t < 0.999f;
 
-        float angle = 0f;
-        float sc = 1f;
+        // 扁宽圆角外框（与单页日历明显拉开纵横比轮廓）
+        strokePaint.setAlpha(baseAlpha);
+        strokePaint.setStrokeWidth(1.85f);
+        rf.set(2.4f, 5.2f, 21.6f, 19.0f);
+        c.drawRoundRect(rf, 2.5f, 2.5f, strokePaint);
+
+        // 2×3 极简大格分隔线（仅 2 竖 1 横，疏朗不拥挤）
+        strokePaint.setAlpha(alphaOf(0.45f));
+        strokePaint.setStrokeWidth(1.35f);
+        c.drawLine(8.8f, 5.2f, 8.8f, 19.0f, strokePaint);
+        c.drawLine(15.2f, 5.2f, 15.2f, 19.0f, strokePaint);
+        c.drawLine(2.4f, 12.1f, 21.6f, 12.1f, strokePaint);
+
+        // 3 个关键格中心：左上 (5.6, 8.65) → 中下 (12.0, 15.55) → 右上 (18.4, 8.65)
+        float p0x = 5.6f, p0y = 8.65f;
+        float p1x = 12.0f, p1y = 15.55f;
+        float p2x = 18.4f, p2y = 8.65f;
+
+        if (!selected) {
+            fillPaint.setAlpha(alphaOf(0.42f));
+            rf.set(p0x - 1.9f, p0y - 1.9f, p0x + 1.9f, p0y + 1.9f);
+            c.drawRoundRect(rf, 1.0f, 1.0f, fillPaint);
+            return;
+        }
+
+        float hx = p2x;
+        float hy = p2y;
+        float hsc = 1f;
         if (playing) {
             if (t < 0.45f) {
-                float p = t / 0.45f;
-                float s = (float) Math.sin(p * Math.PI);
-                angle = 6.5f * s;
-                sc = 1f - 0.07f * s;
+                float u = easeInOutCubic(t / 0.45f);
+                hx = p0x + (p1x - p0x) * u;
+                hy = p0y + (p1y - p0y) * u - (float) Math.sin(u * Math.PI) * 2.0f;
+                hsc = 1f + 0.15f * (float) Math.sin(u * Math.PI);
             } else {
-                float p = (t - 0.45f) / 0.55f;
-                float s = (float) Math.sin(p * Math.PI);
-                angle = -2.2f * s;
-                sc = 1f + 0.055f * s;
+                float u = (t - 0.45f) / 0.55f;
+                float ov = clamp01(overshoot(u, 1.8f));
+                hx = p1x + (p2x - p1x) * ov;
+                hy = p1y + (p2y - p1y) * ov - (float) Math.sin(clamp01(u) * Math.PI) * 2.2f;
+                hsc = 0.90f + 0.10f * overshoot(u, 2.2f);
             }
         }
 
-        c.save();
-        c.translate(12f, 12f);
-        c.rotate(angle);
-        c.scale(sc, sc);
-        c.translate(-12f, -12f);
-
-        // 3×3 课表网格外框与分隔线（与原 ic_week 视觉粗细一致）
-        strokePaint.setStrokeWidth(1.8f);
-        rf.set(3.4f, 3.4f, 20.6f, 20.6f);
-        c.drawRoundRect(rf, 1.8f, 1.8f, strokePaint);
-
-        strokePaint.setStrokeWidth(1.55f);
-        c.drawLine(9.13f, 3.4f, 9.13f, 20.6f, strokePaint);
-        c.drawLine(14.87f, 3.4f, 14.87f, 20.6f, strokePaint);
-        c.drawLine(3.4f, 9.13f, 20.6f, 9.13f, strokePaint);
-        c.drawLine(3.4f, 14.87f, 20.6f, 14.87f, strokePaint);
-
-        // 选中态 3 块迷你课程块（左上、中右、下中）错峰弹入，模拟课程排进周课表
-        if (selected) {
-            float[][] cells = {
-                    {6.26f, 6.26f, 0.06f},
-                    {17.74f, 12.00f, 0.22f},
-                    {12.00f, 17.74f, 0.38f}
-            };
-            for (int i = 0; i < cells.length; i++) {
-                float p = playing ? clamp01((t - cells[i][2]) / 0.54f) : 1f;
-                float bs = playing ? overshoot(p) : 1f;
-                if (bs <= 0.01f) continue;
-                float half = 1.65f * bs;
-                float cx = cells[i][0];
-                float cy = cells[i][1];
-                fillPaint.setAlpha(Math.round(235 * Math.min(1f, p * 1.6f)));
-                rf.set(cx - half, cy - half, cx + half, cy + half);
-                c.drawRoundRect(rf, 0.75f, 0.75f, fillPaint);
-            }
-            fillPaint.setAlpha(255);
+        // 途经的起跳格留柔和浅底，表现整周排好的课程节奏
+        fillPaint.setAlpha(alphaOf(0.25f));
+        rf.set(p0x - 2.0f, p0y - 2.0f, p0x + 2.0f, p0y + 2.0f);
+        c.drawRoundRect(rf, 1.0f, 1.0f, fillPaint);
+        if (!playing || t >= 0.45f) {
+            rf.set(p1x - 2.0f, p1y - 2.0f, p1x + 2.0f, p1y + 2.0f);
+            c.drawRoundRect(rf, 1.0f, 1.0f, fillPaint);
         }
 
-        c.restore();
+        // 主高亮跳动课块
+        float half = 2.05f * hsc;
+        fillPaint.setAlpha(baseAlpha);
+        rf.set(hx - half, hy - half, hx + half, hy + half);
+        c.drawRoundRect(rf, 1.05f, 1.05f, fillPaint);
+    }
+
+    private int alphaOf(float ratio) {
+        return Math.round(baseAlpha * ratio);
     }
 
     private static float clamp01(float v) {
         return v < 0f ? 0f : (v > 1f ? 1f : v);
     }
 
-    private static float easeOut(float t) {
-        float u = 1f - clamp01(t);
-        return 1f - u * u * u;
+    private static float easeInOutCubic(float t) {
+        float x = clamp01(t);
+        if (x < 0.5f) return 4f * x * x * x;
+        float u = -2f * x + 2f;
+        return 1f - (u * u * u) * 0.5f;
     }
 
-    /** 轻弹性过冲曲线：0 → ~1.22 → 1.0 */
-    private static float overshoot(float t) {
+    private static float overshoot(float t, float s) {
         float x = clamp01(t);
         if (x <= 0f) return 0f;
         if (x >= 1f) return 1f;
         float u = x - 1f;
-        float s = 2.4f;
         return 1f + u * u * ((s + 1f) * u + s);
     }
 
     @Override
     public void setAlpha(int alpha) {
-        strokePaint.setAlpha(alpha);
-        fillPaint.setAlpha(alpha);
+        baseAlpha = alpha;
         invalidateSelf();
     }
 
@@ -265,6 +292,7 @@ public class NavIconDrawable extends Drawable {
     public void setColorFilter(ColorFilter cf) {
         strokePaint.setColorFilter(cf);
         fillPaint.setColorFilter(cf);
+        textPaint.setColorFilter(cf);
         invalidateSelf();
     }
 

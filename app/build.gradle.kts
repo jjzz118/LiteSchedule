@@ -20,8 +20,8 @@ android {
         applicationId = "com.liteschedule.app"
         minSdk = 23
         targetSdk = 34
-        versionCode = 32
-        versionName = "4.2.0"
+        versionCode = 33
+        versionName = "4.2.1"
     }
 
     signingConfigs {
