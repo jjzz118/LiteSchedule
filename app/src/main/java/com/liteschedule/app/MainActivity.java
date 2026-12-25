@@ -2073,27 +2073,23 @@ public class MainActivity extends Activity {
         });
         Store.Plan curPlan = S.planToday();
         hSub.setText("共 " + S.totalWeeks + " 周 · "
-                + (curPlan == null ? "默认作息" : curPlan.nameOr()));
+                + (curPlan == null ? "默认作息" : curPlan.nameOr()) + " · 滑翻周 / 长按改本周");
 
         LinearLayout col = Ui.col(this);
-        col.setPadding(Ui.dp(16), Ui.dp(0), Ui.dp(16), Ui.dp(82));
+        col.setPadding(Ui.dp(16), Ui.dp(2), Ui.dp(16), Ui.dp(88));
 
-        // 精简瘦身后的周次轻条：中段改为「周一 — 周日」日期跨度（不再与顶栏重复写「第 X 周」），为网格多腾出 ~26dp 高度
         FrameLayout bar = new FrameLayout(this);
-        bar.setBackground(Ui.bg(cCard, 12, 1, Theme.c("#0D000000", "#1CFFFFFF")));
+        bar.setBackground(Ui.bg(cCard, 14));
         bar.setElevation(Ui.dp(1));
-        bar.setPadding(Ui.dp(6), Ui.dp(3), Ui.dp(6), Ui.dp(3));
+        bar.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(10), Ui.dp(8));
 
-        String rangeTxt = Store.mdText(S.dateOf(viewWeek, 1)) + " — "
-                + Store.mdText(S.dateOf(viewWeek, 7)) + "  ▾";
-        final TextView lbl = Ui.tv(this, rangeTxt, 12.5f, cText2, true);
-        lbl.setFontFeatureSettings("tnum");
+        final TextView lbl = Ui.tv(this, "第 " + viewWeek + " 周  ▾", 14f, cText, true);
         lbl.setGravity(Gravity.CENTER);
         lbl.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { pickWeek(); }
         });
         FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(28));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(34));
         llp.gravity = Gravity.CENTER_VERTICAL;
         bar.addView(lbl, llp);
 
@@ -2104,13 +2100,13 @@ public class MainActivity extends Activity {
             }
         });
         Fx.press(prev);
-        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(Ui.dp(30), Ui.dp(28));
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(Ui.dp(34), Ui.dp(34));
         plp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
         bar.addView(prev, plp);
 
         // 「本周」不在当前周时只是 INVISIBLE，位置恒定，不会让中间那行字动。
         final FrameLayout backWrap = new FrameLayout(this);
-        TextView back = Ui.tv(this, "本周", 12f, cAccent, true);
+        TextView back = Ui.tv(this, "本周", 12.5f, cAccent, true);
         back.setGravity(Gravity.CENTER);
         backWrap.addView(back, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -2137,10 +2133,10 @@ public class MainActivity extends Activity {
         Fx.press(nxt);
 
         LinearLayout rightGroup = Ui.row(this);
-        rightGroup.addView(backWrap, Ui.lp(Ui.dp(40), Ui.dp(28)));
-        rightGroup.addView(nxt, Ui.lp(Ui.dp(30), Ui.dp(28)));
+        rightGroup.addView(backWrap, Ui.lp(Ui.dp(44), Ui.dp(34)));
+        rightGroup.addView(nxt, Ui.lp(Ui.dp(34), Ui.dp(34)));
         FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(28));
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(34));
         rlp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
         bar.addView(rightGroup, rlp);
 
@@ -2220,7 +2216,7 @@ public class MainActivity extends Activity {
         });
         final FrameLayout grid = new FrameLayout(this);
         LinearLayout.LayoutParams glp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        glp.topMargin = Ui.dp(6);
+        glp.topMargin = Ui.dp(10);
         col.addView(grid, glp);
 
         // 再点底部「周课表」：不在本周就切回本周；已放大格子则一键恢复 100% 一屏铺满
