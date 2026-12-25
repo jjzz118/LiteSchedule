@@ -27,6 +27,7 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -113,6 +114,7 @@ public class MainActivity extends Activity {
     private final Runnable tickRun = new Runnable() {
         public void run() {
             refreshTodayIfStale();
+            if (navDrawable[0] != null) navDrawable[0].refreshDate();
             tick.postDelayed(this, 30000L);
         }
     };
@@ -173,6 +175,7 @@ public class MainActivity extends Activity {
         // 不管网络拉没拉到，先把页面按「此刻」重算一遍：自动更新关着 / 拉取失败时，
         // 以前会一直显示上次打开的时间，切回来还是旧的。
         refreshTodayIfStale();
+        if (navDrawable[0] != null) navDrawable[0].refreshDate();
         tick.removeCallbacks(tickRun);
         tick.postDelayed(tickRun, 30000L);
         // 页面没重建的话，把「正在上课」红点与波纹呼吸接着跑起来
@@ -544,7 +547,77 @@ public class MainActivity extends Activity {
         dockWrap.setClipToPadding(false);
         dockWrap.setPadding(Ui.dp(56), Ui.dp(6), Ui.dp(56), Ui.dp(14));
 
-        FrameLayout dockCard = new FrameLayout(this);
+        final int dockTouchSlop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+        FrameLayout dockCard = new FrameLayout(this) {
+            private float downX, downY, startPillX;
+            private boolean swiping;
+
+            @Override
+            public boolean onInterceptTouchEvent(MotionEvent ev) {
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = ev.getX();
+                        downY = ev.getY();
+                        swiping = false;
+                        startPillX = dockPill != null ? dockPill.getTranslationX() : 0f;
+                        return false;
+                    case MotionEvent.ACTION_MOVE:
+                        float dx = ev.getX() - downX;
+                        float dy = ev.getY() - downY;
+                        if (Math.abs(dx) > dockTouchSlop && Math.abs(dx) > Math.abs(dy) * 1.2f) {
+                            swiping = true;
+                            if (dockPill != null) dockPill.animate().cancel();
+                            return true;
+                        }
+                        return false;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        swiping = false;
+                        return false;
+                }
+                return super.onInterceptTouchEvent(ev);
+            }
+
+            @Override
+            public boolean onTouchEvent(MotionEvent ev) {
+                if (!swiping) return super.onTouchEvent(ev);
+                float slotW = (dockRow != null && dockRow.getWidth() > 0) ? dockRow.getWidth() / 2f : Ui.dp(96);
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_MOVE:
+                        if (dockPill != null) {
+                            float nx = startPillX + (ev.getX() - downX);
+                            if (nx < 0f) nx = 0f;
+                            if (nx > slotW) nx = slotW;
+                            dockPill.setTranslationX(nx);
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        swiping = false;
+                        float dx = ev.getX() - downX;
+                        float curX = dockPill != null ? dockPill.getTranslationX() : startPillX;
+                        int target = Math.abs(dx) > Ui.dp(18)
+                                ? (dx > 0f ? 1 : 0)
+                                : (curX >= slotW * 0.5f ? 1 : 0);
+                        if (target != tab) {
+                            Fx.haptic(this);
+                            showTab(target);
+                        } else {
+                            if (dockPill != null) {
+                                dockPill.animate().cancel();
+                                dockPill.animate().translationX(tab * slotW)
+                                        .setDuration(160L).setInterpolator(Fx.EASE).withLayer().start();
+                            }
+                            if (Math.abs(dx) > Ui.dp(12) && tab < 2 && navDrawable[tab] != null) {
+                                Fx.haptic(this);
+                                navDrawable[tab].play();
+                            }
+                        }
+                        return true;
+                }
+                return true;
+            }
+        };
         dockCard.setBackground(Ui.bg(cCard, 28, 1, Theme.c("#14000000", "#22FFFFFF")));
         dockCard.setElevation(Ui.dp(8));
         Ui.shadow(dockCard, 28);
@@ -717,7 +790,7 @@ public class MainActivity extends Activity {
                 navLabel[i].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT,
                         on ? Typeface.BOLD : Typeface.NORMAL);
                 if (navDrawable[i] != null) {
-                    navDrawable[i].setSelectedState(on, on && tabChanged);
+                    navDrawable[i].setSelectedState(on, on && tabChanged, 55L);
                 }
                 if (tabChanged) {
                     Fx.navTint(navIcon[i], navLabel[i], from, c);
