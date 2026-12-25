@@ -78,6 +78,12 @@ public class SettingsStructureTest {
                 !src.contains("AlertDialog"));
         assertTrue("Today and Settings ScrollViews should disable viscous stretch overscroll",
                 src.contains("OVER_SCROLL_NEVER"));
+        assertTrue("MainActivity should support Today swipe, re-tap return, smart refresh, and launcher shortcuts",
+                src.contains("todayRetapAction") && src.contains("weekRetapAction")
+                        && src.contains("todayLiveRefreshAction")
+                        && src.contains("ACTION_SHORTCUT_WEEK") && src.contains("ACTION_SHORTCUT_ADD"));
+        assertTrue("Missing static launcher shortcuts.xml",
+                Files.exists(resolveMainDir().resolve("res/xml/shortcuts.xml")));
 
         Path resDrawable = resolveMainDir().resolve("res/drawable");
         assertTrue("Missing settings gear icon ic_settings.xml",

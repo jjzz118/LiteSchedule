@@ -3,4 +3,10 @@
     <string name="app_name">轻课表</string>
     <string name="widget_name">轻课表 · 今日</string>
     <string name="widget_desc">今天的课和下一节课，和 App 今日页顶部一致</string>
+    <string name="shortcut_today_short">今日课表</string>
+    <string name="shortcut_today_long">查看今日课程</string>
+    <string name="shortcut_week_short">周课表</string>
+    <string name="shortcut_week_long">查看整周课表</string>
+    <string name="shortcut_add_short">添加课程</string>
+    <string name="shortcut_add_long">手动添加一门课程</string>
 </resources>

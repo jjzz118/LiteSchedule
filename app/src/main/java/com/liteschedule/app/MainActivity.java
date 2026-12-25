@@ -108,8 +108,18 @@ public class MainActivity extends Activity {
     private View btnShare;
     /** 头部右上角设置齿轮入口（替代旧底栏第 3 个设置 Tab） */
     private View btnSettings;
-    /** 今日页「现在该显示什么」的指纹：周 / 日 / 分钟变了才重绘，不变就不动 */
+    public static final String ACTION_SHORTCUT_TODAY = "com.liteschedule.app.ACTION_SHORTCUT_TODAY";
+    public static final String ACTION_SHORTCUT_WEEK = "com.liteschedule.app.ACTION_SHORTCUT_WEEK";
+    public static final String ACTION_SHORTCUT_ADD = "com.liteschedule.app.ACTION_SHORTCUT_ADD";
+
+    /** 今日页「现在该显示什么」的语义指纹：仅当实际显示内容变化时才刷新 */
     private String todayKey = "";
+    /** 今日页当前绑定的「周/日/课表」指纹：跨零点或切换课表时才全量重建 */
+    private String todayDayKey = "";
+    /** 再点当前底栏 Tab 时执行的「回到原点」动作 */
+    private Runnable todayRetapAction;
+    private Runnable todayLiveRefreshAction;
+    private Runnable weekRetapAction;
     private final Handler tick = new Handler(Looper.getMainLooper());
     private final Runnable tickRun = new Runnable() {
         public void run() {
@@ -149,7 +159,7 @@ public class MainActivity extends Activity {
 
         setContentView(buildShell());
         repairSyncUrl();
-        showTab(0);
+        applyLaunchIntent(getIntent(), true);
         // 桌面小组件重绘、提醒重排与静默网络任务延后到首帧渲染之后，冷启动直出画面不卡首帧
         getWindow().getDecorView().post(new Runnable() {
             public void run() {
@@ -159,6 +169,36 @@ public class MainActivity extends Activity {
                 autoCheckUpdate();
             }
         });
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (S != null && body != null) {
+            applyLaunchIntent(intent, false);
+        }
+    }
+
+    /** 处理桌面长按快捷方式（今日 / 周课表 / 快速添加课程） */
+    private void applyLaunchIntent(Intent intent, boolean isColdStart) {
+        String act = intent == null ? null : intent.getAction();
+        if (ACTION_SHORTCUT_WEEK.equals(act)) {
+            viewWeek = Math.max(1, Math.min(S.totalWeeks, S.weekOf(new Date())));
+            showTab(1);
+        } else if (ACTION_SHORTCUT_ADD.equals(act)) {
+            if (isColdStart) showTab(0);
+            body.post(new Runnable() {
+                public void run() {
+                    if (!isFinishing()) editCourse(null);
+                }
+            });
+        } else if (ACTION_SHORTCUT_TODAY.equals(act)) {
+            todayPickDow = 0;
+            showTab(0);
+        } else if (isColdStart) {
+            showTab(0);
+        }
     }
 
     @Override
@@ -654,6 +694,8 @@ public class MainActivity extends Activity {
                 public void onClick(View v) {
                     Fx.haptic(v);
                     if (idx == tab) {
+                        if (idx == 0 && todayRetapAction != null) todayRetapAction.run();
+                        else if (idx == 1 && weekRetapAction != null) weekRetapAction.run();
                         if (navDrawable[idx] != null) navDrawable[idx].play();
                         return;
                     }
@@ -805,9 +847,14 @@ public class MainActivity extends Activity {
         hDate.setOnClickListener(null);
 
         gridSwapDir = (t == 1) ? weekSlideDir : 0;
+        if (t != 0) {
+            todayRetapAction = null;
+            todayLiveRefreshAction = null;
+        }
         if (t != 1) {
             lastGrid = null;
             weekSwitcher = null;
+            weekRetapAction = null;
         }
         weekSlideDir = 0;
         if (gridSwapDir != 0 && lastGrid != null && lastGrid.getParent() != null) {
@@ -887,32 +934,73 @@ public class MainActivity extends Activity {
                 });
     }
 
-    /** 今日页「现在该显示什么」：周 / 日 / 分钟，任一变了就得重绘 */
+    /** 当前日历日期与课表指纹（跨零点或切换课表时变化） */
+    private String todayDayKeyOf(Date now) {
+        return S.weekOf(now) + "/" + Store.dayIndex(now) + "/" + S.activeProfileId;
+    }
+
+    /**
+     * 今日页「可见内容语义指纹」：
+     * - 正在查看非今天日期时，分钟跳动不改变指纹，彻底避免看明天/后天时被整点重置；
+     * - 当天全部下课或全天无课时，分钟跳动也不触发无意义重绘；
+     * - 仅当「正在上课 / 即将上课」倒计时变化或跨零点时才刷新。
+     */
     private String todayKeyOf() {
         Date now = new Date();
         Calendar nc = Calendar.getInstance();
         nc.setTime(now);
-        return S.weekOf(now) + "/" + Store.dayIndex(now) + "/"
-                + (nc.get(Calendar.HOUR_OF_DAY) * 60 + nc.get(Calendar.MINUTE));
+        int w = S.weekOf(now);
+        int realDow = Store.dayIndex(now);
+        String dayPart = todayDayKeyOf(now);
+        if (todayPickDow >= 1 && todayPickDow <= 7 && todayPickDow != realDow) {
+            return dayPart + "/other:" + todayPickDow;
+        }
+        if (!S.inTerm(w)) return dayPart + "/off";
+        int nowMin = nc.get(Calendar.HOUR_OF_DAY) * 60 + nc.get(Calendar.MINUTE);
+        ArrayList<Store.Course> list = S.coursesOn(realDow, w);
+        Store.Course live = null;
+        Store.Course next = null;
+        for (int i = 0; i < list.size(); i++) {
+            Store.Course c = list.get(i);
+            if (S.isCancelled(c, w)) continue;
+            int s = S.startMin(c), e = S.endMin(c);
+            if (nowMin >= s && nowMin < e) {
+                live = c;
+                break;
+            }
+            if (next == null && s > nowMin) next = c;
+        }
+        if (live != null) return dayPart + "/live:" + live.id + ":" + (S.endMin(live) - nowMin);
+        if (next != null) return dayPart + "/next:" + next.id + ":" + (S.startMin(next) - nowMin);
+        return dayPart + "/done";
     }
 
-    /** 只在今日页生效：时间往前走了就重算一次，滚动位置保持不动 */
+    /** 只在今日页生效：跨零点全量重建，同日倒计时变化则就地局部刷新（不闪屏、不丢缓存） */
     private void refreshTodayIfStale() {
         if (S == null || tab != 0 || isFinishing()) return;
-        if (todayKeyOf().equals(todayKey)) return;
-        int y = 0;
-        if (body.getChildCount() > 0) {
-            View cur = body.getChildAt(0);
-            if (cur instanceof ScrollView) y = cur.getScrollY();
+        String nextKey = todayKeyOf();
+        if (nextKey.equals(todayKey)) return;
+        String nextDayKey = todayDayKeyOf(new Date());
+        if (!nextDayKey.equals(todayDayKey) || todayLiveRefreshAction == null) {
+            int y = 0;
+            if (body.getChildCount() > 0) {
+                View cur = body.getChildAt(0);
+                if (cur instanceof ScrollView) y = cur.getScrollY();
+            }
+            if (!nextDayKey.equals(todayDayKey)) todayPickDow = 0;
+            showTab(0);
+            if (body.getChildCount() > 0) keepScroll(body.getChildAt(0), y);
+        } else {
+            todayKey = nextKey;
+            todayLiveRefreshAction.run();
         }
-        showTab(0);
-        if (body.getChildCount() > 0) keepScroll(body.getChildAt(0), y);
     }
 
     /* ================= 今日 ================= */
 
     private View buildToday() {
         final Date now = new Date();
+        todayDayKey = todayDayKeyOf(now);
         todayKey = todayKeyOf();
         final Calendar nc = Calendar.getInstance();
         nc.setTime(now);
@@ -936,16 +1024,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        ScrollView sv = new ScrollView(this);
-        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        sv.setClipToPadding(false);
-        sv.setClipChildren(false);
-        LinearLayout col = Ui.col(this);
-        col.setClipToPadding(false);
-        col.setClipChildren(false);
-        col.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(96));
-
-        /* --- 7 天快捷日期条（独立高亮滑块丝滑滑动 + 下方内容平滑横滑） --- */
+        /* --- 7 天快捷日期条（独立高亮滑块丝滑滑动 + 下方内容支持左右轻滑切天） --- */
         final LinearLayout[] dayCells = new LinearLayout[7];
         final TextView[] dayTvDay = new TextView[7];
         final TextView[] dayTvNum = new TextView[7];
@@ -953,6 +1032,81 @@ public class MainActivity extends Activity {
         final FrameLayout todayHost = new FrameLayout(this);
         todayHost.setClipChildren(false);
         todayHost.setClipToPadding(false);
+
+        final View[] activeDayView = new View[1];
+        final int todaySlop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+        final ScrollView sv = new ScrollView(this) {
+            private float downX, downY;
+            private boolean swiping;
+
+            @Override
+            public boolean onInterceptTouchEvent(MotionEvent ev) {
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = ev.getX();
+                        downY = ev.getY();
+                        swiping = false;
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        float dx = ev.getX() - downX;
+                        float dy = ev.getY() - downY;
+                        if (Math.abs(dx) > todaySlop && Math.abs(dx) > Math.abs(dy) * 1.55f) {
+                            swiping = true;
+                            return true;
+                        }
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        swiping = false;
+                        break;
+                }
+                return super.onInterceptTouchEvent(ev);
+            }
+
+            @Override
+            public boolean onTouchEvent(MotionEvent ev) {
+                if (!swiping) return super.onTouchEvent(ev);
+                View cur = activeDayView[0];
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_MOVE:
+                        if (cur != null) {
+                            float dx = ev.getX() - downX;
+                            float maxNudge = Ui.dp(22);
+                            float tx = Math.max(-maxNudge, Math.min(maxNudge, dx * 0.14f));
+                            cur.animate().cancel();
+                            cur.setTranslationX(tx);
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        swiping = false;
+                        float dx = ev.getX() - downX;
+                        if (ev.getActionMasked() == MotionEvent.ACTION_UP && Math.abs(dx) > Ui.dp(42)) {
+                            int nextDow = curDowRef[0] + (dx < 0f ? 1 : -1);
+                            if (nextDow >= 1 && nextDow <= 7 && dayCells[nextDow - 1] != null) {
+                                dayCells[nextDow - 1].performClick();
+                                return true;
+                            }
+                            // 已到周一/周日边界：轻震回弹提示
+                            Fx.haptic(this);
+                        }
+                        if (cur != null) {
+                            cur.animate().cancel();
+                            cur.animate().translationX(0f)
+                                    .setDuration(160L).setInterpolator(Fx.EASE).start();
+                        }
+                        return true;
+                }
+                return true;
+            }
+        };
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        sv.setClipToPadding(false);
+        sv.setClipChildren(false);
+        LinearLayout col = Ui.col(this);
+        col.setClipToPadding(false);
+        col.setClipChildren(false);
+        col.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(96));
 
         final LinearLayout stripBar = Ui.row(this);
         // 注意：stripPill 不设 elevation，保持与 stripBar 同层（Z=0），确保文字稳稳绘制在滑块上方
@@ -962,7 +1116,6 @@ public class MainActivity extends Activity {
         final int[] lastBarW = new int[]{0};
         final int[] swapSerial = new int[]{0};
         final View[] dayCache = new View[7];
-        final View[] activeDayView = new View[1];
 
         FrameLayout stripCard = new FrameLayout(this) {
             @Override
@@ -1051,8 +1204,13 @@ public class MainActivity extends Activity {
                                 .start();
                     }
                     updateTodayHeader(nc, w, realDow, dayNum, true);
+                    todayKey = todayKeyOf();
+                    Date freshNow = new Date();
+                    Calendar freshCal = Calendar.getInstance();
+                    freshCal.setTime(freshNow);
+                    int freshMin = freshCal.get(Calendar.HOUR_OF_DAY) * 60 + freshCal.get(Calendar.MINUTE);
                     swapTodayContent(todayHost, swapSerial, dayCache, activeDayView,
-                            now, w, realDow, dayNum, nowMin, dir,
+                            freshNow, w, realDow, dayNum, freshMin, dir,
                             new Runnable() {
                                 public void run() {
                                     if (curDowRef[0] != realDow) {
@@ -1072,19 +1230,48 @@ public class MainActivity extends Activity {
         sblp.bottomMargin = Ui.dp(12);
         col.addView(stripCard, sblp);
 
-        View firstContent = buildTodayContent(now, w, realDow, initialDow, nowMin, animIn,
-                new Runnable() {
-                    public void run() {
-                        if (curDowRef[0] != realDow) {
-                            dayCells[realDow - 1].performClick();
-                        }
-                    }
-                });
+        final Runnable backToTodayRun = new Runnable() {
+            public void run() {
+                if (curDowRef[0] != realDow) {
+                    dayCells[realDow - 1].performClick();
+                }
+            }
+        };
+        View firstContent = buildTodayContent(now, w, realDow, initialDow, nowMin, animIn, backToTodayRun);
         if (initialDow != realDow) dayCache[initialDow - 1] = firstContent;
         activeDayView[0] = firstContent;
         todayHost.addView(firstContent, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(todayHost, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 再点底部「今日」：不在今天就滑回今天；已在今天且滚下去了就平滑滚回顶部
+        todayRetapAction = new Runnable() {
+            public void run() {
+                if (curDowRef[0] != realDow && dayCells[realDow - 1] != null) {
+                    dayCells[realDow - 1].performClick();
+                } else if (sv.getScrollY() > 0) {
+                    sv.smoothScrollTo(0, 0);
+                }
+            }
+        };
+
+        // 同日倒计时变化时的就地局部刷新（保留日期条、保留 dayCache、保留滚动位置）
+        todayLiveRefreshAction = new Runnable() {
+            public void run() {
+                if (curDowRef[0] != realDow) return;
+                swapSerial[0]++;
+                stopLivePulse();
+                Date freshNow = new Date();
+                Calendar freshCal = Calendar.getInstance();
+                freshCal.setTime(freshNow);
+                int freshMin = freshCal.get(Calendar.HOUR_OF_DAY) * 60 + freshCal.get(Calendar.MINUTE);
+                View updated = buildTodayContent(freshNow, w, realDow, realDow, freshMin, false, backToTodayRun);
+                todayHost.removeAllViews();
+                activeDayView[0] = updated;
+                todayHost.addView(updated, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+        };
 
         sv.addView(col);
         return sv;
@@ -1886,23 +2073,27 @@ public class MainActivity extends Activity {
         });
         Store.Plan curPlan = S.planToday();
         hSub.setText("共 " + S.totalWeeks + " 周 · "
-                + (curPlan == null ? "默认作息" : curPlan.nameOr()) + " · 滑翻周 / 长按改本周");
+                + (curPlan == null ? "默认作息" : curPlan.nameOr()));
 
         LinearLayout col = Ui.col(this);
-        col.setPadding(Ui.dp(16), Ui.dp(2), Ui.dp(16), Ui.dp(88));
+        col.setPadding(Ui.dp(16), Ui.dp(0), Ui.dp(16), Ui.dp(82));
 
+        // 精简瘦身后的周次轻条：中段改为「周一 — 周日」日期跨度（不再与顶栏重复写「第 X 周」），为网格多腾出 ~26dp 高度
         FrameLayout bar = new FrameLayout(this);
-        bar.setBackground(Ui.bg(cCard, 14));
+        bar.setBackground(Ui.bg(cCard, 12, 1, Theme.c("#0D000000", "#1CFFFFFF")));
         bar.setElevation(Ui.dp(1));
-        bar.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(10), Ui.dp(8));
+        bar.setPadding(Ui.dp(6), Ui.dp(3), Ui.dp(6), Ui.dp(3));
 
-        final TextView lbl = Ui.tv(this, "第 " + viewWeek + " 周  ▾", 14f, cText, true);
+        String rangeTxt = Store.mdText(S.dateOf(viewWeek, 1)) + " — "
+                + Store.mdText(S.dateOf(viewWeek, 7)) + "  ▾";
+        final TextView lbl = Ui.tv(this, rangeTxt, 12.5f, cText2, true);
+        lbl.setFontFeatureSettings("tnum");
         lbl.setGravity(Gravity.CENTER);
         lbl.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { pickWeek(); }
         });
         FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(34));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(28));
         llp.gravity = Gravity.CENTER_VERTICAL;
         bar.addView(lbl, llp);
 
@@ -1913,13 +2104,13 @@ public class MainActivity extends Activity {
             }
         });
         Fx.press(prev);
-        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(Ui.dp(34), Ui.dp(34));
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(Ui.dp(30), Ui.dp(28));
         plp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
         bar.addView(prev, plp);
 
         // 「本周」不在当前周时只是 INVISIBLE，位置恒定，不会让中间那行字动。
         final FrameLayout backWrap = new FrameLayout(this);
-        TextView back = Ui.tv(this, "本周", 12.5f, cAccent, true);
+        TextView back = Ui.tv(this, "本周", 12f, cAccent, true);
         back.setGravity(Gravity.CENTER);
         backWrap.addView(back, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -1928,8 +2119,9 @@ public class MainActivity extends Activity {
         } else {
             backWrap.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
-                    weekSlideDir = S.weekOf(new Date()) > viewWeek ? 1 : -1;
-                    viewWeek = S.weekOf(new Date());
+                    int cw = Math.max(1, Math.min(S.totalWeeks, S.weekOf(new Date())));
+                    weekSlideDir = cw > viewWeek ? 1 : -1;
+                    viewWeek = cw;
                     showTab(1);
                 }
             });
@@ -1945,10 +2137,10 @@ public class MainActivity extends Activity {
         Fx.press(nxt);
 
         LinearLayout rightGroup = Ui.row(this);
-        rightGroup.addView(backWrap, Ui.lp(Ui.dp(44), Ui.dp(34)));
-        rightGroup.addView(nxt, Ui.lp(Ui.dp(34), Ui.dp(34)));
+        rightGroup.addView(backWrap, Ui.lp(Ui.dp(40), Ui.dp(28)));
+        rightGroup.addView(nxt, Ui.lp(Ui.dp(30), Ui.dp(28)));
         FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(34));
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(28));
         rlp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
         bar.addView(rightGroup, rlp);
 
@@ -2028,8 +2220,26 @@ public class MainActivity extends Activity {
         });
         final FrameLayout grid = new FrameLayout(this);
         LinearLayout.LayoutParams glp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        glp.topMargin = Ui.dp(10);
+        glp.topMargin = Ui.dp(6);
         col.addView(grid, glp);
+
+        // 再点底部「周课表」：不在本周就切回本周；已放大格子则一键恢复 100% 一屏铺满
+        weekRetapAction = new Runnable() {
+            public void run() {
+                int cw = Math.max(1, Math.min(S.totalWeeks, S.weekOf(new Date())));
+                if (viewWeek != cw) {
+                    weekSlideDir = cw > viewWeek ? 1 : -1;
+                    viewWeek = cw;
+                    showTab(1);
+                } else if (S.weekRowScale != 100 || S.weekColScale != 100) {
+                    S.weekRowScale = 100;
+                    S.weekColScale = 100;
+                    S.save();
+                    wv.resetZoom();
+                    toast("已恢复一屏显示");
+                }
+            }
+        };
 
         final View oldGrid = gridOld;
         gridOld = null;

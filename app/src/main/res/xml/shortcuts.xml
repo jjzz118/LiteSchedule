@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_today"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_today"
+        android:shortcutShortLabel="@string/shortcut_today_short"
+        android:shortcutLongLabel="@string/shortcut_today_long">
+        <intent
+            android:action="com.liteschedule.app.ACTION_SHORTCUT_TODAY"
+            android:targetPackage="com.liteschedule.app"
+            android:targetClass="com.liteschedule.app.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_week"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_week"
+        android:shortcutShortLabel="@string/shortcut_week_short"
+        android:shortcutLongLabel="@string/shortcut_week_long">
+        <intent
+            android:action="com.liteschedule.app.ACTION_SHORTCUT_WEEK"
+            android:targetPackage="com.liteschedule.app"
+            android:targetClass="com.liteschedule.app.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_add"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_add"
+        android:shortcutShortLabel="@string/shortcut_add_short"
+        android:shortcutLongLabel="@string/shortcut_add_long">
+        <intent
+            android:action="com.liteschedule.app.ACTION_SHORTCUT_ADD"
+            android:targetPackage="com.liteschedule.app"
+            android:targetClass="com.liteschedule.app.MainActivity" />
+    </shortcut>
+</shortcuts>
