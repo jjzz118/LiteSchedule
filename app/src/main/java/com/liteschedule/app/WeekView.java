@@ -293,24 +293,28 @@ public class WeekView extends View {
 
         tp.setTypeface(Typeface.DEFAULT);
 
-        /* ---------- 1. 表头：横向跟着列走，纵向固定 ---------- */
+        /* ---------- 1. 表头：横向跟着列走，纵向固定（与今日页同款圆角主题色胶囊高亮今天） ---------- */
         c.save();
         c.clipRect(0f, 0f, w, headH);
         c.translate(-offX, 0f);
-        if (todayDow >= 1) {
-            fp.setColor(Theme.soften(cAccent, Theme.dark() ? 0.14f : 0.06f));
-            float x0 = leftW + (todayDow - 1) * cellW;
-            c.drawRect(x0, 0f, x0 + cellW, headH, fp);
-        }
         tp.setTextAlign(Paint.Align.CENTER);
         float headMaxW = cellW - Ui.dp(6);
+        int accentOn = Theme.accentOn();
         for (int d = 1; d <= 7; d++) {
             boolean isToday = d == todayDow;
-            float cx = leftW + (d - 1) * cellW + cellW / 2f;
-            drawFit(c, Store.DAY_NAME[d - 1], cx, dayBase, headMaxW, daySize,
-                    isToday ? cAccent : cText2, isToday);
+            float x0 = leftW + (d - 1) * cellW;
+            float cx = x0 + cellW / 2f;
+            if (isToday) {
+                float padX = Math.min(Ui.dp(3), cellW * 0.08f);
+                float padY = Ui.dp(2);
+                rc.set(x0 + padX, padY, x0 + cellW - padX, headH - padY);
+                fp.setColor(cAccent);
+                c.drawRoundRect(rc, Ui.dp(10), Ui.dp(10), fp);
+            }
+            drawFit(c, Store.DAY_SHORT[d - 1], cx, dayBase, headMaxW, daySize,
+                    isToday ? accentOn : cText2, isToday);
             drawFit(c, cachedDateMd[d - 1], cx, mdBase, headMaxW, mdSize,
-                    isToday ? cAccent : cText3, false);
+                    isToday ? Theme.soften(accentOn, 0.85f) : cText3, false);
         }
         tp.setTypeface(Typeface.DEFAULT);
         c.restore();

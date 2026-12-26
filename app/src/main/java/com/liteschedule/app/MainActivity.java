@@ -2388,7 +2388,10 @@ public class MainActivity extends Activity {
             tp.setColor(cText3);
             tp.setTextSize(Ui.dp(12));
             tp.setTextAlign(Paint.Align.RIGHT);
-            cv.drawText("共 " + S.totalWeeks + " 周", w - Ui.dp(16), titleH - Ui.dp(14), tp);
+            String shareMeta = S.activeProfileName + " · "
+                    + Store.mdText(S.dateOf(viewWeek, 1)) + " – "
+                    + Store.mdText(S.dateOf(viewWeek, 7));
+            cv.drawText(shareMeta, w - Ui.dp(16), titleH - Ui.dp(14), tp);
             // 课表本体整体下移一条标题带
             cv.save();
             cv.translate(0, titleH);
@@ -2426,9 +2429,18 @@ public class MainActivity extends Activity {
     /* ================= 设置（分层精简：总卡 + 3 分组 + 抽屉收拢低频项） ================= */
 
     private View buildSettings() {
-        setHeaderText("‹ 返回", "设置", "·  数据仅存本机", animIn && !firstPaint);
-        hWeek.setTextColor(cAccent);
-        hWeek.setOnClickListener(new View.OnClickListener() {
+        setHeaderText(S.activeProfileName, "设置", "·  数据仅存本机", animIn && !firstPaint);
+        if (hPrev != null) {
+            hPrev.setVisibility(View.VISIBLE);
+            hPrev.setAlpha(1f);
+            hPrev.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    Fx.haptic(v);
+                    showTab(lastMainTab);
+                }
+            });
+        }
+        hDate.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 Fx.haptic(v);
                 showTab(lastMainTab);
@@ -2443,20 +2455,21 @@ public class MainActivity extends Activity {
 
         /* ---- 顶部：当前课表与同步总卡 ---- */
         LinearLayout cTop = cardBox();
-        cTop.setPadding(Ui.dp(16), Ui.dp(15), Ui.dp(16), Ui.dp(14));
+        cTop.setPadding(Ui.dp(16), Ui.dp(15), Ui.dp(16), Ui.dp(15));
 
         LinearLayout topHead = Ui.rowFull(this);
         LinearLayout topInfo = Ui.col(this);
-        TextView tvProf = Ui.tv(this, S.activeProfileName, 16.5f, cText, true);
+        TextView tvProf = Ui.tv(this, S.activeProfileName, 16f, cText, true);
         tvProf.setSingleLine(true);
         tvProf.setEllipsize(android.text.TextUtils.TruncateAt.END);
         topInfo.addView(tvProf);
 
         int nowWk = S.weekOf(new Date());
         String syncHint = S.syncUrl.length() > 0 ? S.lastSyncText() : "未连接教务";
-        String metaStr = (S.inTerm(nowWk) ? ("第 " + nowWk + "/" + S.totalWeeks + " 周") : ("共 " + S.totalWeeks + " 周"))
+        String metaStr = (S.inTerm(nowWk) ? ("第 " + nowWk + " 周") : ("共 " + S.totalWeeks + " 周"))
                 + " · " + S.courses.size() + " 门课 · " + syncHint;
         TextView tvMeta = Ui.tv(this, metaStr, 12f, cText3, false);
+        tvMeta.setFontFeatureSettings("tnum");
         tvMeta.setSingleLine(true);
         tvMeta.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams tmlp = Ui.full();
@@ -2465,9 +2478,9 @@ public class MainActivity extends Activity {
         topHead.addView(topInfo, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         String swLabel = S.profileCount() > 1 ? ("切换课表 (" + S.profileCount() + ")") : "切换课表";
-        TextView btnProf = Ui.tv(this, swLabel, 12f, cAccent, true);
-        btnProf.setBackground(Ui.bg(Theme.accentSoft(), 10));
-        btnProf.setPadding(Ui.dp(11), Ui.dp(6), Ui.dp(11), Ui.dp(6));
+        TextView btnProf = Ui.tv(this, swLabel, 11.5f, cAccent, true);
+        btnProf.setBackground(Ui.bg(Theme.accentSoft(), 99));
+        btnProf.setPadding(Ui.dp(11), Ui.dp(5), Ui.dp(11), Ui.dp(5));
         btnProf.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 Fx.haptic(v);
@@ -2494,7 +2507,7 @@ public class MainActivity extends Activity {
         TextView btnPrimary = Ui.tv(this, hasSync ? "立即更新课表" : "从教务系统导入",
                 13f, Theme.accentOn(), true);
         btnPrimary.setGravity(Gravity.CENTER);
-        btnPrimary.setBackground(Ui.bg(cAccent, 11));
+        btnPrimary.setBackground(Ui.bg(cAccent, 14));
         btnPrimary.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));
         btnPrimary.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -2508,7 +2521,7 @@ public class MainActivity extends Activity {
 
         TextView btnSyncMgr = Ui.tv(this, "教务与同步设置", 13f, cText, true);
         btnSyncMgr.setGravity(Gravity.CENTER);
-        btnSyncMgr.setBackground(Ui.bg(Theme.fillSoft(), 11));
+        btnSyncMgr.setBackground(Ui.bg(Theme.fillSoft(), 14));
         btnSyncMgr.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));
         btnSyncMgr.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -2708,7 +2721,7 @@ public class MainActivity extends Activity {
                 Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         LinearLayout seg = Ui.row(this);
-        seg.setBackground(Ui.bg(Theme.fillSoft(), 11));
+        seg.setBackground(Ui.bg(Theme.fillSoft(), 99));
         seg.setPadding(Ui.dp(3), Ui.dp(3), Ui.dp(3), Ui.dp(3));
         String[] labels = {"跟随系统", "浅色", "深色"};
         int[] modes = {Theme.MODE_SYSTEM, Theme.MODE_LIGHT, Theme.MODE_DARK};
@@ -2717,8 +2730,8 @@ public class MainActivity extends Activity {
             boolean on = (Theme.mode() == m);
             TextView pill = Ui.tv(this, labels[i], 12f, on ? Theme.accentOn() : cText2, on);
             pill.setGravity(Gravity.CENTER);
-            pill.setPadding(Ui.dp(10), Ui.dp(6), Ui.dp(10), Ui.dp(6));
-            if (on) pill.setBackground(Ui.bg(cAccent, 8));
+            pill.setPadding(Ui.dp(11), Ui.dp(6), Ui.dp(11), Ui.dp(6));
+            if (on) pill.setBackground(Ui.bg(cAccent, 99));
             pill.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     Fx.haptic(v);
@@ -3256,7 +3269,7 @@ public class MainActivity extends Activity {
 
     private LinearLayout cardBox() {
         LinearLayout l = Ui.colFull(this);
-        l.setBackground(Ui.bg(cCard, 16));
+        l.setBackground(Ui.bg(cCard, 18, 1, Theme.c("#0D000000", "#1CFFFFFF")));
         l.setElevation(Ui.dp(1));
         return l;
     }
@@ -3337,23 +3350,26 @@ public class MainActivity extends Activity {
         String note = S.noteOf(c, detailWeek);
 
         int col = Theme.course(Color.parseColor(c.color));
-        final BottomSheet bs = BottomSheet.create(this, c.name,
-                Store.DAY_NAME[c.day - 1] + " · " + Store.periodText(c) + " · " + S.timeText(c),
-                false, true);
+        // 副标题只展示周次与教师，避免和下方时间行重复复读
+        StringBuilder subLine = new StringBuilder(S.weeksText(c));
+        if (c.teacher != null && c.teacher.length() > 0) {
+            subLine.append(" · ").append(c.teacher);
+        }
+        final BottomSheet bs = BottomSheet.create(this, c.name, subLine.toString(), false, true);
 
         LinearLayout infoCard = Ui.colFull(this);
-        infoCard.setBackground(Ui.bg(Theme.soften(col, Theme.dark() ? 0.14f : 0.08f), 16, 1,
-                Theme.soften(col, 0.28f)));
+        infoCard.setBackground(Ui.bg(Theme.soften(col, Theme.dark() ? 0.14f : 0.08f), 18, 1,
+                Theme.soften(col, 0.24f)));
         infoCard.setPadding(Ui.dp(16), Ui.dp(14), Ui.dp(16), Ui.dp(14));
 
-        addSheetMetaRow(infoCard, "时间", Store.DAY_NAME[c.day - 1] + " " + Store.periodText(c) + "（" + S.timeText(c) + "）");
         if (effRoom != null && effRoom.length() > 0) {
-            addSheetMetaRow(infoCard, "教室", tempRoom ? (effRoom + "（第 " + detailWeek + " 周临时）") : effRoom);
+            addSheetMetaRow(infoCard, "教室",
+                    tempRoom ? (effRoom + "（第 " + detailWeek + " 周临时）") : effRoom, col);
         }
-        if (c.teacher != null && c.teacher.length() > 0) addSheetMetaRow(infoCard, "教师", c.teacher);
-        addSheetMetaRow(infoCard, "周次", S.weeksText(c));
-        if (cancelled) addSheetMetaRow(infoCard, "状态", "第 " + detailWeek + " 周已标记停课");
-        if (note.length() > 0) addSheetMetaRow(infoCard, "便签", note);
+        addSheetMetaRow(infoCard, "时间",
+                Store.DAY_NAME[c.day - 1] + " " + Store.periodText(c) + " · " + S.timeText(c), cText);
+        if (cancelled) addSheetMetaRow(infoCard, "状态", "第 " + detailWeek + " 周已标记停课", cDanger);
+        if (note.length() > 0) addSheetMetaRow(infoCard, "便签", note, Theme.c("#B85C00", "#F5B87A"));
         bs.body.addView(infoCard);
 
         bs.addButton(this, "本周调整 / 便签", false, false, new View.OnClickListener() {
@@ -3374,16 +3390,17 @@ public class MainActivity extends Activity {
         bs.show();
     }
 
-    private void addSheetMetaRow(LinearLayout parent, String label, String value) {
+    private void addSheetMetaRow(LinearLayout parent, String label, String value, int valueColor) {
         LinearLayout row = Ui.rowFull(this);
         if (parent.getChildCount() > 0) {
             LinearLayout.LayoutParams lp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = Ui.dp(8);
+            lp.topMargin = Ui.dp(9);
             row.setLayoutParams(lp);
         }
         TextView k = Ui.tv(this, label, 13f, cText3, false);
-        row.addView(k, Ui.lp(Ui.dp(48), ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView v = Ui.tv(this, value, 13.5f, cText, true);
+        row.addView(k, Ui.lp(Ui.dp(44), ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView v = Ui.tv(this, value, 13.5f, valueColor, true);
+        v.setFontFeatureSettings("tnum");
         row.addView(v, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         parent.addView(row);
     }
