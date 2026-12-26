@@ -389,17 +389,22 @@ public class WeekView extends View {
         tp.setTextAlign(Paint.Align.CENTER);
         for (int i = 0; i < rows; i++) {
             float cy = headH + i * rowH + rowH / 2f;
-            tp.setColor(cText2);
+            boolean liveRow = false;
+            if (todayDow >= 1 && liveNowMin >= 0 && S.ps != null && S.pe != null
+                    && i < S.ps.length && i < S.pe.length) {
+                liveRow = liveNowMin >= Store.minOf(S.ps[i]) && liveNowMin <= Store.minOf(S.pe[i]);
+            }
+            tp.setColor(liveRow ? cAccent : cText2);
             tp.setTextSize(sNum);
             tp.setTypeface(Typeface.DEFAULT_BOLD);
             c.drawText(String.valueOf(i + 1), leftW / 2f, cy - lineH * 0.72f, tp);
             tp.setTypeface(Typeface.DEFAULT);
             if (i < S.ps.length) {
-                tp.setColor(cText3);
+                tp.setColor(liveRow ? Theme.soften(cAccent, 0.85f) : cText3);
                 tp.setTextSize(sStart);
                 c.drawText(S.ps[i], leftW / 2f, cy + lineH * 0.42f, tp);
                 if (i < S.pe.length) {
-                    tp.setColor(Theme.c("#B4BAC2", "#5A6068"));
+                    tp.setColor(liveRow ? Theme.soften(cAccent, 0.65f) : Theme.c("#B4BAC2", "#5A6068"));
                     tp.setTextSize(sEnd);
                     c.drawText(S.pe[i], leftW / 2f, cy + lineH * 1.3f, tp);
                 }
@@ -530,10 +535,10 @@ public class WeekView extends View {
         c.drawRoundRect(rc, radius, radius, fp);
         fp.setStyle(Paint.Style.FILL);
 
-        // 左侧圆角高光色条
-        rc.set(x0 + Ui.dp(0.8f), y0 + Ui.dp(4), x0 + Ui.dp(3.4f), y1 - Ui.dp(4));
+        // 左侧纤细内嵌高光色条（与今日页课程卡风格呼应）
+        rc.set(x0 + Ui.dp(2.2f), y0 + Ui.dp(4.5f), x0 + Ui.dp(4.4f), y1 - Ui.dp(4.5f));
         fp.setColor(cancelled ? Theme.soften(col, 0.45f) : col);
-        c.drawRoundRect(rc, Ui.dp(2), Ui.dp(2), fp);
+        c.drawRoundRect(rc, Ui.dp(1.5f), Ui.dp(1.5f), fp);
 
         // 临时改教室或有课程便签时，右上角画一颗克制的暖琥珀提示点
         if (hasPatchDot && (x1 - x0) >= Ui.dp(16) && (y1 - y0) >= Ui.dp(16)) {
@@ -549,8 +554,8 @@ public class WeekView extends View {
         float nameLine = tp.getTextSize() * 1.18f;
 
         float padT = Ui.dp(2.5f);
-        float tx = x0 + Ui.dp(5);
-        float maxW = (x1 - x0) - Ui.dp(9);
+        float tx = x0 + Ui.dp(6.2f);
+        float maxW = (x1 - x0) - Ui.dp(9.5f);
         if (maxW < Ui.dp(12)) maxW = Ui.dp(12);
 
         String subText = cancelled ? "本周停课" : effRoom;
@@ -595,7 +600,9 @@ public class WeekView extends View {
             rs -= 0.4f;
         }
         if (canLines < 1) return;
-        tp.setColor(cancelled ? Theme.c("#B4BAC2", "#6E747C") : Theme.c("#7A818A", "#9AA0A8"));
+        tp.setColor(cancelled
+                ? Theme.c("#B4BAC2", "#6E747C")
+                : Theme.soften(col, Theme.dark() ? 0.88f : 0.82f));
         drawWrap(c, subText, tx, base + used + tp.getTextSize() * 0.9f,
                 maxW, roomLine, Math.min(canLines, 3), tp);
     }

@@ -2285,10 +2285,10 @@ public class MainActivity extends Activity {
     private void pickWeek() {
         final int total = Math.max(1, S.totalWeeks);
         final int cur = S.weekOf(new Date());
-        final int cols = 6;
+        final int cols = 5;
 
-        final BottomSheet bs = BottomSheet.create(this, "跳到第几周",
-                "当前本周为第 " + cur + " 周，共 " + total + " 周", true, true);
+        final BottomSheet bs = BottomSheet.create(this, "选择周次",
+                "当前第 " + cur + " 周 · 共 " + total + " 周", true, true);
 
         LinearLayout row = null;
         int inRow = 0;
@@ -2301,18 +2301,21 @@ public class MainActivity extends Activity {
             final int wk = i;
             final LinearLayout rr = row;
             boolean sel = i == viewWeek;
-            TextView t = Ui.tv(this, String.valueOf(i), 14f,
+            TextView t = Ui.tv(this, String.valueOf(i), 14.5f,
                     sel ? Theme.accentOn() : (i == cur ? cAccent : cText), sel || i == cur);
+            t.setFontFeatureSettings("tnum");
             t.setGravity(Gravity.CENTER);
-            t.setBackground(Ui.bg(sel ? cAccent : (i == cur ? Theme.accentSoft() : Theme.fillSoft()), 12));
+            t.setBackground(Ui.bg(sel ? cAccent : (i == cur ? Theme.accentSoft() : Theme.fillSoft()), 14));
             LinearLayout.LayoutParams lp = Ui.lp(0, Ui.dp(44), 1f);
-            lp.setMargins(Ui.dp(3), Ui.dp(3), Ui.dp(3), Ui.dp(3));
+            lp.setMargins(Ui.dp(3.5f), Ui.dp(3.5f), Ui.dp(3.5f), Ui.dp(3.5f));
             t.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
+                    Fx.haptic(v);
                     bs.dismiss();
                     if (weekSwitcher != null) {
                         weekSwitcher.go(wk);
-                    } else {
+                    } else if (wk != viewWeek) {
+                        weekSlideDir = wk > viewWeek ? 1 : -1;
                         viewWeek = wk;
                         showTab(1);
                     }
@@ -2326,7 +2329,7 @@ public class MainActivity extends Activity {
             for (int k = inRow; k < cols; k++) {
                 View pad = new View(this);
                 LinearLayout.LayoutParams lp = Ui.lp(0, Ui.dp(44), 1f);
-                lp.setMargins(Ui.dp(3), Ui.dp(3), Ui.dp(3), Ui.dp(3));
+                lp.setMargins(Ui.dp(3.5f), Ui.dp(3.5f), Ui.dp(3.5f), Ui.dp(3.5f));
                 row.addView(pad, lp);
             }
         }
@@ -3452,21 +3455,28 @@ public class MainActivity extends Activity {
     }
 
     private EditText field(String value, int inputType) {
-        EditText e = new EditText(this);
+        final EditText e = new EditText(this);
         e.setText(value);
         e.setInputType(inputType);
-        e.setTextSize(15f);
+        e.setTextSize(14.5f);
         e.setTextColor(cText);
         e.setHintTextColor(cText3);
-        e.setBackground(Ui.bg(Theme.fillSoft(), 10));
-        e.setPadding(Ui.dp(12), Ui.dp(11), Ui.dp(12), Ui.dp(11));
+        e.setBackground(Ui.bg(Theme.fillSoft(), 14));
+        e.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
         e.setIncludeFontPadding(false);
+        e.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            public void onFocusChange(View v, boolean hasFocus) {
+                e.setBackground(hasFocus
+                        ? Ui.bg(Theme.fillSoft(), 14, 1.5f, Theme.soften(cAccent, 0.72f))
+                        : Ui.bg(Theme.fillSoft(), 14));
+            }
+        });
         e.setLayoutParams(Ui.full());
         return e;
     }
 
     private View label(String s) {
-        TextView t = Ui.tv(this, s, 12f, cText3, false);
+        TextView t = Ui.tv(this, s, 12f, cText3, true);
         LinearLayout.LayoutParams lp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = Ui.dp(12);
         lp.bottomMargin = Ui.dp(6);
@@ -3479,8 +3489,8 @@ public class MainActivity extends Activity {
         ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items);
         ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         sp.setAdapter(ad);
-        sp.setBackground(Ui.bg(Theme.fillSoft(), 10));
-        sp.setPadding(Ui.dp(8), Ui.dp(4), Ui.dp(8), Ui.dp(4));
+        sp.setBackground(Ui.bg(Theme.fillSoft(), 14));
+        sp.setPadding(Ui.dp(10), Ui.dp(6), Ui.dp(10), Ui.dp(6));
         sp.setLayoutParams(Ui.full());
         return sp;
     }
@@ -3522,10 +3532,40 @@ public class MainActivity extends Activity {
         twoRow.addView(rightHalf, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         col.addView(twoRow);
 
+        // 7 天横排胶囊选择器（取代老旧下拉 Spinner，一键点选周一～周日）
         col.addView(label("星期"));
-        final Spinner spDay = spinner(Store.DAY_NAME);
-        spDay.setSelection(Math.max(0, Math.min(6, c.day - 1)));
-        col.addView(spDay);
+        final int[] pickedDay = new int[]{Math.max(1, Math.min(7, c.day))};
+        final TextView[] dayBtns = new TextView[7];
+        LinearLayout dayBar = Ui.rowFull(this);
+        dayBar.setBackground(Ui.bg(Theme.fillSoft(), 14));
+        dayBar.setPadding(Ui.dp(3), Ui.dp(3), Ui.dp(3), Ui.dp(3));
+        for (int i = 0; i < 7; i++) {
+            final int dVal = i + 1;
+            boolean on = (dVal == pickedDay[0]);
+            TextView db = Ui.tv(this, Store.DAY_SHORT[i], 13f, on ? Theme.accentOn() : cText2, on);
+            db.setGravity(Gravity.CENTER);
+            db.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
+            if (on) db.setBackground(Ui.bg(cAccent, 11));
+            db.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    if (pickedDay[0] == dVal) return;
+                    Fx.haptic(v);
+                    pickedDay[0] = dVal;
+                    for (int k = 0; k < 7; k++) {
+                        boolean sel = (k + 1 == pickedDay[0]);
+                        dayBtns[k].setTextColor(sel ? Theme.accentOn() : cText2);
+                        dayBtns[k].setTypeface(sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT,
+                                sel ? Typeface.BOLD : Typeface.NORMAL);
+                        dayBtns[k].setBackground(sel ? Ui.bg(cAccent, 11) : null);
+                        if (sel) Fx.pop(dayBtns[k]);
+                    }
+                }
+            });
+            Fx.press(db);
+            dayBtns[i] = db;
+            dayBar.addView(db, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        col.addView(dayBar);
 
         LinearLayout perRow = Ui.rowFull(this);
         LinearLayout pl = Ui.col(this);
@@ -3549,28 +3589,47 @@ public class MainActivity extends Activity {
         perRow.addView(pr, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         col.addView(perRow);
 
+        // 胶囊三段周次模式（取代老旧原生 RadioButton）
         col.addView(label("上课周次"));
-        final RadioGroup rg = new RadioGroup(this);
-        rg.setOrientation(RadioGroup.HORIZONTAL);
-        rg.setLayoutParams(Ui.full());
-        String[] modes = {"每周", "单周", "双周"};
-        for (int i = 0; i < 3; i++) {
-            RadioButton rb = new RadioButton(this);
-            rb.setText(modes[i]);
-            rb.setId(1000 + i);
-            rb.setTextSize(14f);
-            rb.setTextColor(cText);
-            rb.setPadding(0, Ui.dp(2), Ui.dp(14), Ui.dp(2));
-            rg.addView(rb);
-        }
         boolean all = c.weeks.length >= S.totalWeeks;
         boolean odd = true, even = true;
         for (int i = 0; i < c.weeks.length; i++) {
             if (c.weeks[i] % 2 == 0) odd = false;
             else even = false;
         }
-        rg.check(all ? 1000 : (odd ? 1001 : (even ? 1002 : 1000)));
-        col.addView(rg);
+        final int[] pickedMode = new int[]{all ? 0 : (odd ? 1 : (even ? 2 : 0))};
+        final TextView[] modeBtns = new TextView[3];
+        LinearLayout modeSeg = Ui.rowFull(this);
+        modeSeg.setBackground(Ui.bg(Theme.fillSoft(), 99));
+        modeSeg.setPadding(Ui.dp(3), Ui.dp(3), Ui.dp(3), Ui.dp(3));
+        String[] modes = {"每周", "单周", "双周"};
+        for (int i = 0; i < 3; i++) {
+            final int mVal = i;
+            boolean on = (mVal == pickedMode[0]);
+            TextView mb = Ui.tv(this, modes[i], 13f, on ? Theme.accentOn() : cText2, on);
+            mb.setGravity(Gravity.CENTER);
+            mb.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
+            if (on) mb.setBackground(Ui.bg(cAccent, 99));
+            mb.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    if (pickedMode[0] == mVal) return;
+                    Fx.haptic(v);
+                    pickedMode[0] = mVal;
+                    for (int k = 0; k < 3; k++) {
+                        boolean sel = (k == pickedMode[0]);
+                        modeBtns[k].setTextColor(sel ? Theme.accentOn() : cText2);
+                        modeBtns[k].setTypeface(sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT,
+                                sel ? Typeface.BOLD : Typeface.NORMAL);
+                        modeBtns[k].setBackground(sel ? Ui.bg(cAccent, 99) : null);
+                        if (sel) Fx.pop(modeBtns[k]);
+                    }
+                }
+            });
+            Fx.press(mb);
+            modeBtns[i] = mb;
+            modeSeg.addView(mb, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        col.addView(modeSeg);
 
         LinearLayout wRow = Ui.rowFull(this);
         LinearLayout wl = Ui.col(this);
@@ -3592,27 +3651,29 @@ public class MainActivity extends Activity {
         final String[] chosen = {c.color};
         for (int i = 0; i < Store.COLORS.length; i++) {
             final String hex = Store.COLORS[i];
-            final TextView dot = new TextView(this);
-            dot.setBackground(Ui.bg(Color.parseColor(hex), 20));
-            LinearLayout.LayoutParams dlp = Ui.lp(Ui.dp(28), Ui.dp(28));
+            boolean on0 = hex.equals(chosen[0]);
+            final TextView dot = Ui.tv(this, on0 ? "✓" : "", 13f, Color.WHITE, true);
+            dot.setGravity(Gravity.CENTER);
+            dot.setBackground(on0 ? Ui.bg(Color.parseColor(hex), 15, 2.5f, cCard) : Ui.bg(Color.parseColor(hex), 14));
+            dot.setElevation(on0 ? Ui.dp(3) : 0f);
+            LinearLayout.LayoutParams dlp = Ui.lp(Ui.dp(30), Ui.dp(30));
             dlp.rightMargin = Ui.dp(9);
-            if (hex.equals(chosen[0])) {
-                dot.setBackground(Ui.bg(Color.parseColor(hex), 20, 2.5f, Theme.c("#14161A", "#F2F4F7")));
-            }
             dot.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
+                    Fx.haptic(v);
                     chosen[0] = hex;
                     for (int k = 0; k < chips.getChildCount(); k++) {
-                        View ch = chips.getChildAt(k);
+                        TextView ch = (TextView) chips.getChildAt(k);
                         String h = (String) ch.getTag();
                         boolean on = h.equals(chosen[0]);
-                        ch.setBackground(Ui.bg(Color.parseColor(h), 20, 2.5f,
-                                on ? Theme.c("#14161A", "#F2F4F7") : 0));
-                        // 刚被选中的那一颗从 0.82 弹回 1，选中环是「跳」出来的不是硬切
+                        ch.setText(on ? "✓" : "");
+                        ch.setBackground(on ? Ui.bg(Color.parseColor(h), 15, 2.5f, cCard) : Ui.bg(Color.parseColor(h), 14));
+                        ch.setElevation(on ? Ui.dp(3) : 0f);
                         if (on) Fx.pop(ch);
                     }
                 }
             });
+            Fx.press(dot);
             dot.setTag(hex);
             chips.addView(dot, dlp);
         }
@@ -3656,7 +3717,7 @@ public class MainActivity extends Activity {
                 wf = Math.max(1, Math.min(S.totalWeeks, wf));
                 wt = Math.max(1, Math.min(S.totalWeeks, wt));
                 if (wt < wf) { int tmp = wf; wf = wt; wt = tmp; }
-                int mode = rg.getCheckedRadioButtonId() - 1000;
+                int mode = pickedMode[0];
                 ArrayList<Integer> wks = new ArrayList<Integer>();
                 for (int i = wf; i <= wt; i++) {
                     if (mode == 1 && i % 2 == 0) continue;
@@ -3668,7 +3729,7 @@ public class MainActivity extends Activity {
                 c.name = nm;
                 c.room = eRoom.getText().toString().trim();
                 c.teacher = eTeacher.getText().toString().trim();
-                c.day = spDay.getSelectedItemPosition() + 1;
+                c.day = pickedDay[0];
                 c.from = from;
                 c.to = to;
                 c.color = chosen[0];

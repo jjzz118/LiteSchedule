@@ -832,7 +832,7 @@ public class ScheduleDialogs {
     }
 
     private static EditText makeEditText(Activity a, String text, String hint) {
-        EditText e = new EditText(a);
+        final EditText e = new EditText(a);
         e.setText(text);
         e.setHint(hint);
         e.setSingleLine(true);
@@ -841,7 +841,14 @@ public class ScheduleDialogs {
         e.setTextColor(Theme.text());
         e.setHintTextColor(Theme.text3());
         e.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
-        e.setBackground(Ui.bg(Theme.fillSoft(), 12));
+        e.setBackground(Ui.bg(Theme.fillSoft(), 14));
+        e.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            public void onFocusChange(View v, boolean hasFocus) {
+                e.setBackground(hasFocus
+                        ? Ui.bg(Theme.fillSoft(), 14, 1.5f, Theme.soften(Theme.accent(), 0.72f))
+                        : Ui.bg(Theme.fillSoft(), 14));
+            }
+        });
         e.setLayoutParams(Ui.full());
         return e;
     }
