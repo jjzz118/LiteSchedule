@@ -293,28 +293,24 @@ public class WeekView extends View {
 
         tp.setTypeface(Typeface.DEFAULT);
 
-        /* ---------- 1. 表头：横向跟着列走，纵向固定（与今日页同款圆角主题色胶囊高亮今天） ---------- */
+        /* ---------- 1. 表头：横向跟着列走，纵向固定 ---------- */
         c.save();
         c.clipRect(0f, 0f, w, headH);
         c.translate(-offX, 0f);
+        if (todayDow >= 1) {
+            fp.setColor(Theme.soften(cAccent, Theme.dark() ? 0.14f : 0.06f));
+            float x0 = leftW + (todayDow - 1) * cellW;
+            c.drawRect(x0, 0f, x0 + cellW, headH, fp);
+        }
         tp.setTextAlign(Paint.Align.CENTER);
         float headMaxW = cellW - Ui.dp(6);
-        int accentOn = Theme.accentOn();
         for (int d = 1; d <= 7; d++) {
             boolean isToday = d == todayDow;
-            float x0 = leftW + (d - 1) * cellW;
-            float cx = x0 + cellW / 2f;
-            if (isToday) {
-                float padX = Math.min(Ui.dp(3), cellW * 0.08f);
-                float padY = Ui.dp(2);
-                rc.set(x0 + padX, padY, x0 + cellW - padX, headH - padY);
-                fp.setColor(cAccent);
-                c.drawRoundRect(rc, Ui.dp(10), Ui.dp(10), fp);
-            }
-            drawFit(c, Store.DAY_SHORT[d - 1], cx, dayBase, headMaxW, daySize,
-                    isToday ? accentOn : cText2, isToday);
+            float cx = leftW + (d - 1) * cellW + cellW / 2f;
+            drawFit(c, Store.DAY_NAME[d - 1], cx, dayBase, headMaxW, daySize,
+                    isToday ? cAccent : cText2, isToday);
             drawFit(c, cachedDateMd[d - 1], cx, mdBase, headMaxW, mdSize,
-                    isToday ? Theme.soften(accentOn, 0.85f) : cText3, false);
+                    isToday ? cAccent : cText3, false);
         }
         tp.setTypeface(Typeface.DEFAULT);
         c.restore();
@@ -389,22 +385,17 @@ public class WeekView extends View {
         tp.setTextAlign(Paint.Align.CENTER);
         for (int i = 0; i < rows; i++) {
             float cy = headH + i * rowH + rowH / 2f;
-            boolean liveRow = false;
-            if (todayDow >= 1 && liveNowMin >= 0 && S.ps != null && S.pe != null
-                    && i < S.ps.length && i < S.pe.length) {
-                liveRow = liveNowMin >= Store.minOf(S.ps[i]) && liveNowMin <= Store.minOf(S.pe[i]);
-            }
-            tp.setColor(liveRow ? cAccent : cText2);
+            tp.setColor(cText2);
             tp.setTextSize(sNum);
             tp.setTypeface(Typeface.DEFAULT_BOLD);
             c.drawText(String.valueOf(i + 1), leftW / 2f, cy - lineH * 0.72f, tp);
             tp.setTypeface(Typeface.DEFAULT);
             if (i < S.ps.length) {
-                tp.setColor(liveRow ? Theme.soften(cAccent, 0.85f) : cText3);
+                tp.setColor(cText3);
                 tp.setTextSize(sStart);
                 c.drawText(S.ps[i], leftW / 2f, cy + lineH * 0.42f, tp);
                 if (i < S.pe.length) {
-                    tp.setColor(liveRow ? Theme.soften(cAccent, 0.65f) : Theme.c("#B4BAC2", "#5A6068"));
+                    tp.setColor(Theme.c("#B4BAC2", "#5A6068"));
                     tp.setTextSize(sEnd);
                     c.drawText(S.pe[i], leftW / 2f, cy + lineH * 1.3f, tp);
                 }
@@ -535,10 +526,10 @@ public class WeekView extends View {
         c.drawRoundRect(rc, radius, radius, fp);
         fp.setStyle(Paint.Style.FILL);
 
-        // 左侧纤细内嵌高光色条（与今日页课程卡风格呼应）
-        rc.set(x0 + Ui.dp(2.2f), y0 + Ui.dp(4.5f), x0 + Ui.dp(4.4f), y1 - Ui.dp(4.5f));
+        // 左侧圆角高光色条
+        rc.set(x0 + Ui.dp(0.8f), y0 + Ui.dp(4), x0 + Ui.dp(3.4f), y1 - Ui.dp(4));
         fp.setColor(cancelled ? Theme.soften(col, 0.45f) : col);
-        c.drawRoundRect(rc, Ui.dp(1.5f), Ui.dp(1.5f), fp);
+        c.drawRoundRect(rc, Ui.dp(2), Ui.dp(2), fp);
 
         // 临时改教室或有课程便签时，右上角画一颗克制的暖琥珀提示点
         if (hasPatchDot && (x1 - x0) >= Ui.dp(16) && (y1 - y0) >= Ui.dp(16)) {
@@ -554,8 +545,8 @@ public class WeekView extends View {
         float nameLine = tp.getTextSize() * 1.18f;
 
         float padT = Ui.dp(2.5f);
-        float tx = x0 + Ui.dp(6.2f);
-        float maxW = (x1 - x0) - Ui.dp(9.5f);
+        float tx = x0 + Ui.dp(5);
+        float maxW = (x1 - x0) - Ui.dp(9);
         if (maxW < Ui.dp(12)) maxW = Ui.dp(12);
 
         String subText = cancelled ? "本周停课" : effRoom;
@@ -600,9 +591,7 @@ public class WeekView extends View {
             rs -= 0.4f;
         }
         if (canLines < 1) return;
-        tp.setColor(cancelled
-                ? Theme.c("#B4BAC2", "#6E747C")
-                : Theme.soften(col, Theme.dark() ? 0.88f : 0.82f));
+        tp.setColor(cancelled ? Theme.c("#B4BAC2", "#6E747C") : Theme.c("#7A818A", "#9AA0A8"));
         drawWrap(c, subText, tx, base + used + tp.getTextSize() * 0.9f,
                 maxW, roomLine, Math.min(canLines, 3), tp);
     }
